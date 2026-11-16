@@ -9,9 +9,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# CI only verifies code: no job here deploys anything, uses an environment or reads a secret. Production releases
-# (Supabase, then Cloudflare Pages) run only through the manual, approved .github/workflows/release.yml, which
-# requires this workflow to be green for the released SHA. Checked by scripts/lib/workflows.test.ts.
+# CI only verifies code: no job here deploys anything, uses an environment, or reads a secret or a repository variable.
+# This repository has no deployment workflow at all. The hosted production release pipeline of the project it was copied
+# from was removed, and a deployment for this copy is designed separately. The integration job runs on the local
+# Supabase stack of the runner. Checked by scripts/lib/workflows.test.ts.
 permissions:
   contents: read
 
@@ -34,10 +35,12 @@ jobs:
       - run: pnpm check:migration-integrity
       - name: Validate every tenant config
         run: for d in tenants/*/; do pnpm -s tenant:validate --slug "$(basename "$d")"; done
-      - name: Build (public values only)
+      # Fixed placeholders, never a repository variable: the build only compiles these two values into the bundle and
+      # nothing in CI connects to them, so no configured project can end up in a CI build.
+      - name: Build (placeholder values only)
         env:
-          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://placeholder.supabase.co' }}
-          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || 'placeholder-anon-key' }}
+          VITE_SUPABASE_URL: https://placeholder.supabase.co
+          VITE_SUPABASE_ANON_KEY: placeholder-anon-key
         run: pnpm build
       - run: pnpm check:bundle-secrets
 

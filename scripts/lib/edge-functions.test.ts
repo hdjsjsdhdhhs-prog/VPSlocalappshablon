@@ -8,7 +8,6 @@ import {
   DENO_ENV,
   DENO_VERSION,
   denoCheckArgs,
-  deployedFunctions,
   EDGE_FUNCTIONS_LOCK,
   FUNCTIONS_DIR,
   importSpecifiers,
@@ -22,10 +21,11 @@ const read = (path: string) => readFileSync(join(REPO_ROOT, path), 'utf8');
 describe('Edge Functions covered by deno check', () => {
   const modules = listEdgeFunctionModules();
 
-  it('checks every function that is configured and deployed — not just one', () => {
+  // The deployed list used to be read from .github/workflows/supabase-deploy.yml; this repository has no deployment
+  // workflow (scripts/lib/workflows.test.ts), so the configured functions are the whole reference.
+  it('checks every function that is configured — not just one', () => {
     expect(modules.functions).toEqual(['bot-connection', 'checkout', 'my-orders', 'notification-settings', 'platform-admin', 'telegram-webhook']);
     expect(modules.functions).toEqual(configuredFunctions(read('supabase/config.toml')));
-    expect(modules.functions).toEqual(deployedFunctions(read('.github/workflows/supabase-deploy.yml')));
     expect(modules.entrypoints).toEqual(modules.functions.map((f) => `supabase/functions/${f}/index.ts`));
   });
 

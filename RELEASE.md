@@ -1,5 +1,12 @@
 # Production release (архитектура C)
 
+> **В этом репозитории (независимая VPS-копия) описанный ниже pipeline удалён.** Файлов
+> `.github/workflows/release.yml` и `.github/workflows/supabase-deploy.yml` здесь нет, окружений `production` /
+> `production-frontend` и их секретов тоже: запустить релиз отсюда нельзя. Документ оставлен как справка о
+> hosted-релизе исходного проекта (Supabase + Cloudflare Pages) и к этой копии **не применяется**. Deployment
+> VPS-версии проектируется отдельно, со своими ключами. Единственный workflow здесь — `ci.yml`
+> (проверяется `scripts/lib/workflows.test.ts`).
+
 Production обновляется **только** ручным workflow `.github/workflows/release.yml`. Обычный CI (`ci.yml`) лишь
 проверяет код: merge в `main` больше ничего не деплоит. `supabase-deploy.yml` — reusable workflow без собственного
 триггера, его вызывает только `release.yml`.
