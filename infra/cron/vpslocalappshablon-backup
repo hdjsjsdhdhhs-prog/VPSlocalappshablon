@@ -1,0 +1,7 @@
+# /etc/cron.d/vpslocalappshablon-backup  (installed by infra/scripts/03-install-cron.sh)
+# RPO design: WAL is archived locally every <=5 min (archive_timeout) and shipped into the encrypted restic repo every 30 min.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/30 * * * * root flock -n /run/vpslocalappshablon-backup.lock /opt/vpslocalappshablon/scripts/backup.sh incr >/dev/null 2>&1
+10 3 * * *   root flock -n /run/vpslocalappshablon-backup.lock /opt/vpslocalappshablon/scripts/backup.sh full >/dev/null 2>&1
+25 3 * * *   root /opt/vpslocalappshablon/scripts/vault-key-backup.sh backup >/dev/null 2>&1

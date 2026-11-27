@@ -1,0 +1,41 @@
+# Override for the ISOLATED CI stack (compose project `vpslocalappshablon-ci`, directory /opt/vpslocalappshablon/ci-stack).
+# Purpose: run the repository's integration test suite against the same pinned images as production without touching the
+# real database. Nothing here may share a container name, volume, network, port or data directory with the live stack.
+#
+# Container names of db / functions follow the Supabase CLI convention (supabase_db_<project_id>,
+# supabase_edge_runtime_<project_id>), because the test helpers derive them from supabase/config.toml
+# (scripts/lib/local-stack.ts). Every other container gets a vpslocalappshablon-ci- prefix.
+services:
+  db:
+    container_name: supabase_db_vpslocalappshablon
+    # The integration helpers (scripts/lib/local-stack.ts: `docker port <db> 5432/tcp`) require the DB of the stack under test to
+    # be published on the loopback, like the Supabase CLI does. CI stack ONLY, 127.0.0.1 only; the live database never has a port.
+    ports:
+      - "127.0.0.1:54422:5432"
+  auth:
+    container_name: vpslocalappshablon-ci-auth
+  rest:
+    container_name: vpslocalappshablon-ci-rest
+  storage:
+    container_name: vpslocalappshablon-ci-storage
+  meta:
+    container_name: vpslocalappshablon-ci-meta
+  studio:
+    container_name: vpslocalappshablon-ci-studio
+  api-gw:
+    container_name: vpslocalappshablon-ci-envoy
+  caddy:
+    container_name: vpslocalappshablon-ci-caddy
+  mailpit:
+    container_name: vpslocalappshablon-ci-mailpit
+  functions:
+    container_name: supabase_edge_runtime_vpslocalappshablon
+    # Reaches the mock Telegram Bot API that runs on the host (172.30.0.1:54390), never the real Telegram.
+    networks:
+      - default
+      - telegram_mock
+
+networks:
+  telegram_mock:
+    external: true
+    name: vpslocalappshablon-ci-telegram-mock
