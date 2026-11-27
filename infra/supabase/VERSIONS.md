@@ -11,6 +11,7 @@
 | Коммит | `0ee83da5e5c5c406747ffc35d293c81c144ba61f` (проверяется `infra/scripts/01-bootstrap.sh`) |
 | Что берётся из upstream | `docker/volumes/{api,db,functions,logs,realtime,snippets}` (init-SQL, конфиг Envoy, роутер Edge Functions `main/`) |
 | Что своё | `docker-compose.yml` (урезанная копия), `Caddyfile`, `pg_hba.conf` (+1 строка для `pg_basebackup`), скрипты |
+| В Git из upstream | `infra/supabase/edge-runtime/` — `main/index.ts`, `main/memory-pressure.ts`, `deno.jsonc` побайтно из этого тега, с `SHA256SUMS`; устанавливаются `01-bootstrap.sh` |
 
 Исходная копия upstream-файлов на сервере: `/opt/vpslocalappshablon/upstream/supabase-src` (git checkout тега).
 

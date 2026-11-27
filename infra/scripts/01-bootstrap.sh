@@ -22,6 +22,12 @@ MAIL_DOMAIN="${MAIL_DOMAIN:-example.com}"
 # --- safety: this script only ever touches $ROOT -------------------------------------------------------------
 case "$SB" in /opt/vpslocalappshablon/*) ;; *) echo "refusing: unexpected target $SB"; exit 1;; esac
 
+# The Edge Runtime router (main/) and the shared import map are versioned in this repository (infra/supabase/edge-runtime,
+# byte-identical to the pinned upstream release). They must be uploaded to $INCOMING/edge-runtime/ with the other files.
+EDGE_SRC="$INCOMING/edge-runtime"
+[ -f "$EDGE_SRC/SHA256SUMS" ] || { echo "missing $EDGE_SRC (copy infra/supabase/edge-runtime/ from the repository to $INCOMING/edge-runtime/)"; exit 1; }
+(cd "$EDGE_SRC" && sha256sum -c --quiet SHA256SUMS) || { echo "edge-runtime files do not match SHA256SUMS (CRLF checkout or modified files)"; exit 1; }
+
 mkdir -p "$ROOT"/{supabase,www,backup,releases,logs} "$SB"/volumes
 chmod 700 "$ROOT/backup"
 
@@ -36,6 +42,13 @@ actual=$(git -C "$SRC" rev-parse HEAD)
 [ "$actual" = "$UPSTREAM_COMMIT" ] || { echo "upstream commit mismatch: $actual"; exit 1; }
 echo "upstream pinned: $UPSTREAM_TAG @ $actual"
 
+# Edge Runtime files from this repository first: the upstream copy below uses --no-clobber, so these versions win.
+# A file that already exists is never overwritten (live system); drift is reported after the copy.
+mkdir -p "$SB/volumes/functions/main"
+while read -r _ rel; do
+  [ -e "$SB/volumes/functions/$rel" ] || install -m 0644 "$EDGE_SRC/$rel" "$SB/volumes/functions/$rel"
+done < "$EDGE_SRC/SHA256SUMS"
+
 # Copy the upstream volume files (init SQL, Envoy config, functions main router). Never overwrite live data dirs.
 for d in api db functions logs realtime snippets; do
   mkdir -p "$SB/volumes/$d"
@@ -45,6 +58,11 @@ done
 mkdir -p "$SB/volumes/storage" "$SB/volumes/db/data" "$SB/volumes/db/wal-archive"
 # The sample function is not part of this app (and must not be callable).
 rm -rf "$SB/volumes/functions/hello"
+if (cd "$SB/volumes/functions" && sha256sum -c --quiet "$EDGE_SRC/SHA256SUMS" >/dev/null 2>&1); then
+  echo "edge-runtime files match infra/supabase/edge-runtime/SHA256SUMS"
+else
+  echo "WARNING: volumes/functions/{main,deno.jsonc} differ from infra/supabase/edge-runtime (left untouched): compare and decide"
+fi
 
 # --- compose + caddy from this repository ------------------------------------------------------------------------
 for f in docker-compose.yml Caddyfile; do

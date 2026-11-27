@@ -28,7 +28,7 @@ Docker: compose project `vpslocalappshablon`; контейнеры `vpslocalapps
 | Скрипт | Где запускается | Назначение |
 | --- | --- | --- |
 | `00-install-docker.sh` | VPS | Docker Engine + Compose из репозитория docker.com (идемпотентно) |
-| `01-bootstrap.sh` | VPS | каталоги, закреплённые файлы upstream, **новые** секреты `.env` (не перезаписывает существующий) |
+| `01-bootstrap.sh` | VPS | каталоги, закреплённые файлы upstream, файлы Edge Runtime из `supabase/edge-runtime/` (с проверкой SHA-256), **новые** секреты `.env` (не перезаписывает существующий) |
 | `02-firewall.sh` | VPS | UFW: 22/80/443, предварительно сохраняет правила; ничего не сбрасывает |
 | `03-install-cron.sh` | VPS | расписание бэкапов (`infra/cron/`) + logrotate |
 | `04-install-node.sh` | VPS | Node 22 в `/opt/vpslocalappshablon/tools` (проверка SHA-256) |
