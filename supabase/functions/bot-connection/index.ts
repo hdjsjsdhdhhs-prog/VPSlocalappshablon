@@ -15,7 +15,8 @@ import { z } from 'npm:zod@4.6.7';
 import { actorClient, telegramApiBase, verifyAdminUser } from '../_shared/admin-auth.ts';
 import { BotFlowError, connectBot, disconnectBot, getBot, saveWelcome, syncBot, type BotDeps } from '../_shared/bot-connection.ts';
 import { cancelBroadcast, getBroadcast, retryBroadcast, runBroadcast, startBroadcast, type BroadcastDeps } from '../_shared/broadcast.ts';
-import { corsHeaders, errorResponse, json, requireEnv } from '../_shared/http.ts';
+import { corsHeaders, errorResponse, json } from '../_shared/http.ts';
+import { publicFunctionsBaseUrl } from '../_shared/public-url.ts';
 
 const BUCKET = 'shop-media';
 
@@ -82,7 +83,8 @@ Deno.serve(async (req) => {
     rpc: (fn, args) => db.rpc(fn, args),
     apiBase: telegramApiBase(),
     publicAppUrl: Deno.env.get('PUBLIC_APP_URL'),
-    functionsBaseUrl: `${requireEnv('SUPABASE_URL').replace(/\/+$/, '')}/functions/v1`,
+    // Public HTTPS address (SUPABASE_PUBLIC_URL): Telegram can not reach the internal SUPABASE_URL of the container.
+    functionsBaseUrl: publicFunctionsBaseUrl((name) => Deno.env.get(name)),
     platformBotId: platformBotId(),
     log: (m) => console.warn(m),
   };
