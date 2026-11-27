@@ -478,7 +478,7 @@ export const platformApi = {
   shopDelete: (shopId: string, confirmSlug: string) => callAdminFunction<DemoDeleteResult>('platform-admin', { action: 'shop-delete', shopId, confirmSlug }),
 };
 
-/** Public storefront link of a shop on the current deployment (https://miniappdemo.pages.dev/s/<slug>/ in production). */
+/** Public storefront link of a shop on the current deployment (https://shop.example.com/s/<slug>/ in production). */
 export function publicShopUrl(slug: string, origin: string = window.location.origin): string {
   return `${origin.replace(/\/+$/, '')}/s/${slug}/`;
 }

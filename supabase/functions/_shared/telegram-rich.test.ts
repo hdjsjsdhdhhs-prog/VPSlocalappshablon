@@ -126,7 +126,7 @@ const rich: OutgoingMessage = {
   entities: [{ type: 'custom_emoji', offset: 7, length: 2, custom_emoji_id: HAND }],
   keyboard: {
     inline_keyboard: [
-      [{ text: '🛍 Открыть', web_app: { url: 'https://miniappdemo.pages.dev/s/noir-vapor/' }, icon_custom_emoji_id: FIRE }],
+      [{ text: '🛍 Открыть', web_app: { url: 'https://shop.example.com/s/noir-vapor/' }, icon_custom_emoji_id: FIRE }],
       [{ text: 'Менеджер', url: 'https://t.me/noir_manager' }],
     ],
   },
@@ -139,7 +139,7 @@ describe('Unicode fallback', () => {
       text: 'Привет 👋',
       entities: [],
       keyboard: {
-        inline_keyboard: [[{ text: '🛍 Открыть', web_app: { url: 'https://miniappdemo.pages.dev/s/noir-vapor/' } }], [{ text: 'Менеджер', url: 'https://t.me/noir_manager' }]],
+        inline_keyboard: [[{ text: '🛍 Открыть', web_app: { url: 'https://shop.example.com/s/noir-vapor/' } }], [{ text: 'Менеджер', url: 'https://t.me/noir_manager' }]],
       },
     });
     expect(JSON.stringify(rich)).toBe(snapshot);

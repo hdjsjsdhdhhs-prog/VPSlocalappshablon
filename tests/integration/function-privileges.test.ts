@@ -270,7 +270,7 @@ describe('EXECUTE privileges per PostgreSQL role', () => {
   it('the migration fixes the hosted state (hosted default privileges + direct grants to anon/authenticated)', () => {
     const migration = readFileSync(FIX_MIGRATION, 'utf8');
     expect(migration).not.toContain('$it_mig$');
-    // Reproduces what the remote dump of xcbugcjmddtubytpvffa showed on 17.10.2026, then applies the
+    // Reproduces what the remote dump of the original hosted project showed on 17.10.2026, then applies the
     // fix migration on top of it. Everything is rolled back.
     const res = localSqlRolledBack<{ before: Record<string, boolean>; matrix: Record<string, Roles>; probe: Record<string, unknown> }>(`
       alter default privileges for role postgres in schema public grant all on functions to anon, authenticated, service_role;

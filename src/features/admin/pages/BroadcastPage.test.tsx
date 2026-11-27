@@ -23,7 +23,7 @@ vi.mock('@/lib/supabase', () => ({
   functionsUrl: (n: string) => n,
 }));
 
-const STORE = 'https://miniappdemo.pages.dev/s/noir-vapor/';
+const STORE = 'https://shop.example.com/s/noir-vapor/';
 const PHOTO = 'shop-a/broadcast/3f2b8c1e-0000-4000-8000-000000000001.jpg';
 const FIRE = '5368324170671202286';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
