@@ -14,6 +14,7 @@ git ls-files -co --exclude-standard -z | grep -zv -e '^prompt' -e '^ssh-key' -e 
 scp "${O[@]}" "$T/src.tgz" "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/src.tgz"
 scp "${O[@]}" infra/ci/docker-compose.ci.yml "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/docker-compose.ci.yml"
 scp "${O[@]}" infra/scripts/*.sh "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/"
+scp -r "${O[@]}" infra/supabase/edge-runtime "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/"
 ssh "${O[@]}" "root@$VPS_HOST" 'set -e; cd /opt/vpslocalappshablon; sed -i "s/\r\$//" incoming/*.sh incoming/docker-compose.ci.yml;
   install -m 700 incoming/ci-stack.sh scripts/ci-stack.sh; mkdir -p ci-src; tar -xzf incoming/src.tgz -C ci-src; rm incoming/src.tgz;
   export PATH=/opt/vpslocalappshablon/tools/node/bin:$PATH; cd ci-src; pnpm install --frozen-lockfile 2>&1 | tail -3'

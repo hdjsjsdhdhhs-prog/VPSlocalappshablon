@@ -31,6 +31,14 @@ EDGE_SRC="$INCOMING/edge-runtime"
 mkdir -p "$ROOT"/{supabase,www,backup,releases,logs} "$SB"/volumes
 chmod 700 "$ROOT/backup"
 
+# Edge Runtime files from this repository are installed BEFORE (and independently of) the upstream clone below: the
+# upstream copy uses --no-clobber, so these versions win. A file that already exists is never overwritten (live system);
+# drift is reported after the upstream copy.
+mkdir -p "$SB/volumes/functions/main"
+while read -r _ rel; do
+  [ -e "$SB/volumes/functions/$rel" ] || install -m 0644 "$EDGE_SRC/$rel" "$SB/volumes/functions/$rel"
+done < "$EDGE_SRC/SHA256SUMS"
+
 # --- pinned official upstream files ------------------------------------------------------------------------------
 if [ ! -d "$SRC/.git" ]; then
   mkdir -p "$ROOT/upstream"
@@ -41,13 +49,6 @@ git -C "$SRC" checkout --quiet "$UPSTREAM_TAG"
 actual=$(git -C "$SRC" rev-parse HEAD)
 [ "$actual" = "$UPSTREAM_COMMIT" ] || { echo "upstream commit mismatch: $actual"; exit 1; }
 echo "upstream pinned: $UPSTREAM_TAG @ $actual"
-
-# Edge Runtime files from this repository first: the upstream copy below uses --no-clobber, so these versions win.
-# A file that already exists is never overwritten (live system); drift is reported after the copy.
-mkdir -p "$SB/volumes/functions/main"
-while read -r _ rel; do
-  [ -e "$SB/volumes/functions/$rel" ] || install -m 0644 "$EDGE_SRC/$rel" "$SB/volumes/functions/$rel"
-done < "$EDGE_SRC/SHA256SUMS"
 
 # Copy the upstream volume files (init SQL, Envoy config, functions main router). Never overwrite live data dirs.
 for d in api db functions logs realtime snippets; do

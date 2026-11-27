@@ -40,13 +40,19 @@ prepare() {
   install -m 644 "$LIVE/Caddyfile" "$CI/Caddyfile"
   install -m 644 "$LIVE/pg_hba.conf" "$CI/pg_hba.conf"
   mkdir -p "$CI/www"
-  for d in api db functions snippets; do
+  for d in api db snippets; do
     mkdir -p "$CI/volumes/$d"
     # config only: never the live data directory, WAL archive or storage
-    (cd "$LIVE/volumes/$d" && tar -c --exclude=./data --exclude=./wal-archive --exclude='./checkout' --exclude='./my-orders' \
-      --exclude='./notification-settings' --exclude='./platform-admin' --exclude='./bot-connection' --exclude='./telegram-webhook' --exclude='./_shared' .) \
-      | tar -x -C "$CI/volumes/$d"
+    (cd "$LIVE/volumes/$d" && tar -c --exclude=./data --exclude=./wal-archive .) | tar -x -C "$CI/volumes/$d"
   done
+  # Edge Runtime router: from the verified copy of infra/supabase/edge-runtime (uploaded by ci-sync-src.sh), NOT from the
+  # live volumes/functions. The six app functions are deployed separately (deploy_functions).
+  local edge="$ROOT/incoming/edge-runtime"
+  [ -f "$edge/SHA256SUMS" ] || { echo "missing $edge: run ci-sync-src.sh first"; exit 1; }
+  (cd "$edge" && sha256sum -c --quiet SHA256SUMS) || { echo "edge-runtime files do not match SHA256SUMS"; exit 1; }
+  mkdir -p "$CI/volumes/functions/main"
+  install -m 644 "$edge/deno.jsonc" "$CI/volumes/functions/deno.jsonc"
+  install -m 644 "$edge/main/index.ts" "$edge/main/memory-pressure.ts" "$CI/volumes/functions/main/"
   mkdir -p "$CI/volumes/storage" "$CI/volumes/db/data" "$CI/volumes/db/wal-archive"
   chown "$(docker run --rm --entrypoint id supabase/postgres:17.6.1.136 -u postgres):$(docker run --rm --entrypoint id supabase/postgres:17.6.1.136 -g postgres)" "$CI/volumes/db/wal-archive"
   if [ ! -f "$CI/.env" ]; then
