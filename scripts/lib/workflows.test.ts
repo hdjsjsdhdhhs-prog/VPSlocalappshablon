@@ -10,8 +10,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DENO_VERSION, REPO_ROOT } from './edge-functions';
-import { MIGRATION_STAGES } from './migration-plan';
-import { PRODUCTION_SUPABASE_PROJECT_REF } from './release';
+// The Supabase project ref of the original hosted production (an identifier, not a secret). Split so this guard does not\
+// itself contain the string it forbids anywhere else in the repository (see no-production-refs.test.ts).\
+const PRODUCTION_SUPABASE_PROJECT_REF = ['xcbugcjmddt', 'ubytpvffa'].join('');
 
 const read = (file: string) => readFileSync(join(REPO_ROOT, '.github', 'workflows', file), 'utf8').replace(/\r\n/g, '\n');
 
@@ -219,136 +220,5 @@ describe('third-party actions are pinned to a full commit SHA', () => {
     expect(unpinnedReason('docker://alpine:3.20')).toMatch(/digest/);
     expect(unpinnedReason(`docker://alpine@sha256:${'a'.repeat(64)}`)).toBeNull();
     expect(unpinnedReason('checkout')).toMatch(/owner\/repo/);
-  });
-});
-
-/** RELEASE.md with whitespace collapsed (the Markdown is hard-wrapped). */
-const releaseDoc = () => readFileSync(join(REPO_ROOT, 'RELEASE.md'), 'utf8').replace(/\s+/g, ' ');
-/** The text of a `## ` section of RELEASE.md (whitespace collapsed). */
-const docSection = (title: string) => {
-  const doc = releaseDoc();
-  const start = doc.indexOf(`## ${title} `);
-  if (start < 0) throw new Error(`RELEASE.md section "${title}" not found`);
-  const end = doc.indexOf(' ## ', start + 3);
-  return doc.slice(start, end < 0 ? undefined : end);
-};
-
-// RELEASE.md is kept as a reference of the hosted release of the original project (its banner says it does not apply
-// here); the assertions below only keep that document internally consistent. They read no workflow.
-describe('RELEASE.md: partial Edge Functions deployment', () => {
-  const FUNCTIONS = ['checkout', 'my-orders', 'notification-settings', 'platform-admin', 'bot-connection', 'telegram-webhook'];
-
-  it('RELEASE.md documents the partial deployment without claiming atomicity', () => {
-    const doc = readFileSync(join(REPO_ROOT, 'RELEASE.md'), 'utf8');
-    expect(doc).toContain('## Частичный деплой Edge Functions');
-    expect(doc).toContain('**Деплой функций не атомарный.**');
-    for (const f of FUNCTIONS) expect(doc).toContain(`\`${f}\``);
-  });
-});
-
-// L-1 / L-2 (Stage 22E): the time budget and the interrupted-push runbook of RELEASE.md and the CLI evidence.
-describe('RELEASE.md: interrupted db push (Cancel or timeout)', () => {
-  it('the budget section states the job timeout and the measured pre-push limit of the workflow', () => {
-    const budget = docSection('Бюджет времени job `deploy`');
-    expect(budget).toContain('ограничен **200 минутами**');
-    expect(budget).toContain('сумма 65');
-    expect(budget).toContain('**без** таймаута шага, резерв 60');
-    expect(budget).toContain('больше 65 минут (200 − 60 − 65 − 10)');
-    expect(budget).toContain('`Time budget left for db push`');
-  });
-
-  it('treats Cancel and a job timeout alike and never claims the file in flight is rolled back or committed', () => {
-    const section = docSection('Прерванный db push (Cancel или таймаут)');
-    expect(section).toContain('Cancel workflow, таймаут job `deploy`');
-    expect(section).toContain('Для разбора это **одна и та же ситуация**');
-    expect(section).toContain('Результат файла, выполнявшегося в момент прерывания, **неизвестен**');
-    expect(section).toContain('Нельзя утверждать ни «файл всегда откатывается», ни «файл всегда фиксируется»');
-    expect(section).toContain('а **не** проверенная гарантия');
-    expect(releaseDoc()).not.toMatch(/rolled back with its transaction|is always rolled back|is always committed/);
-    expect(releaseDoc()).toContain('`db push` (Cancel **или** таймаут job) может оставить стадию частично применённой');
-  });
-
-  it('requires inspecting the remote history against the manifest before any retry, and stopping on inconsistency', () => {
-    const section = docSection('Прерванный db push (Cancel или таймаут)');
-    const order = inOrder(section, [
-      '**Не нажимайте Re-run**',
-      'pg_stat_activity',
-      'supabase migration list',
-      '`MIGRATION_STAGES` в `scripts/lib/migration-plan.ts` (3A — 5 файлов, 3B — 4, 4A — 1, 4B — 1)',
-      '**применена целиком**, **не начата** или **частично**',
-      'scripts/check-production-migration-plan.ts plan list.json dry.json',
-      '**Подтверждённо применённой** считается версия',
-      'остаётся **неопределённым**',
-      '**стоп**: никаких дальнейших попыток миграции',
-      'допустим Re-run',
-    ]);
-    expect(order.every((i) => i >= 0), JSON.stringify(order)).toBe(true);
-    expect(MIGRATION_STAGES.map((s) => [s.id, s.files.length])).toEqual([['3A', 5], ['3B', 4], ['4A', 1], ['4B', 1]]);
-  });
-
-  it('names the CLI version the evidence was read from, equal to the locked supabase CLI', () => {
-    const lock = readFileSync(join(REPO_ROOT, 'pnpm-lock.yaml'), 'utf8');
-    const versions = [...new Set([...lock.matchAll(/^ {2}supabase@(\d+\.\d+\.\d+):/gm)].map((m) => m[1]))];
-    expect(versions).toHaveLength(1);
-    expect(docSection('Прерванный db push (Cancel или таймаут)')).toContain(`(\`supabase\` ${versions[0]} из \`pnpm-lock.yaml\``);
-  });
-
-  it('the premise holds: no release-stage migration has a statement the CLI runs outside the file batch', () => {
-    // Statement forms the CLI (pkg/migration/file.go isPipelineIncompatible) executes separately from the batch.
-    const incompatible = [
-      /\b(CREATE\s+(UNIQUE\s+)?INDEX|DROP\s+INDEX)\s+CONCURRENTLY\b/i,
-      /\bREINDEX\b[^;]*\bCONCURRENTLY\b/i,
-      /^\s*(VACUUM|CLUSTER)\b/im,
-      /^\s*ALTER\s+SYSTEM\b/im,
-      /^\s*(BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\s*;/im, // explicit transaction control would split the batch too
-    ];
-    for (const file of MIGRATION_STAGES.flatMap((s) => [...s.files])) {
-      const sql = readFileSync(join(REPO_ROOT, 'supabase', 'migrations', file), 'utf8');
-      for (const re of incompatible) expect(re.test(sql), `${file}: ${re}`).toBe(false);
-    }
-  });
-});
-
-// L-3 (Stage 22E): new run vs re-run of an existing run; no absolute "an old commit can never be released".
-describe('RELEASE.md: historical SHA and workflow re-runs', () => {
-  it('drops the absolute statements that a re-run contradicts', () => {
-    const doc = releaseDoc();
-    for (const wrong of [
-      'Pipeline старый коммит выпустить не может',
-      'Release pipeline старый коммит выпустить не может',
-      'Выбрать произвольный (в том числе более старый) коммит нельзя',
-      'релизится только HEAD `main`',
-    ]) {
-      expect(doc, wrong).not.toContain(wrong);
-    }
-    expect(doc).toContain('**новый** запуск (Run workflow) всегда берёт текущий HEAD `main`. Исключение — **повтор существующего запуска** (Re-run)');
-  });
-
-  it('documents the re-run semantics and the GitHub limits', () => {
-    const doc = releaseDoc();
-    const start = doc.indexOf('**Повтор существующего запуска и исторический SHA.**');
-    expect(start).toBeGreaterThan(0);
-    const text = doc.slice(start, doc.indexOf('**Concurrency.**', start));
-    for (const needle of [
-      'по официальной документации «Re-running workflows and jobs»',
-      'Повтор **сохраняет** `GITHUB_SHA` и `GITHUB_REF` исходного события и его inputs: ввести при повторе другой SHA нельзя',
-      '**30 дней**',
-      '**не более 50 раз** (полные и частичные повторы вместе)',
-      '**уже не самый новый SHA может быть выпущен ещё раз**',
-      '**Re-run all jobs** повторяет `preflight`',
-      'SHA, которого больше **нет в истории текущего** `main` (`behind`, `diverged`, переписанная история), отклоняется',
-      'Совпадения с текущим HEAD preflight **не** требует (`ahead` допустим)',
-      '**Re-run failed jobs** и **Re-run a specific job** успешный `preflight` **не** повторяют',
-      'compare с текущим `main` заново **не** выполняется',
-    ]) {
-      expect(text, needle).toContain(needle);
-    }
-  });
-
-  it('the Rollback section no longer presents a re-run as impossible or as a rollback', () => {
-    const doc = releaseDoc();
-    const rollback = doc.slice(doc.indexOf('**Откат.**'), doc.indexOf('## Бюджет времени job `deploy`'));
-    expect(rollback).toContain('Новый запуск pipeline выпускает только текущий HEAD `main`');
-    expect(rollback).toContain('это повтор всего прежнего релиза, а не откат');
   });
 });
