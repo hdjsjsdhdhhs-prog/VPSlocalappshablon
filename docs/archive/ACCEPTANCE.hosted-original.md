@@ -1,3 +1,9 @@
+> **АРХИВ. НЕ ИСПОЛЬЗУЕТСЯ. НЕ ВЫПОЛНЯТЬ КОМАНДЫ ИЗ ЭТОГО ДОКУМЕНТА.**
+> Документ относится к hosted-оригиналу (Supabase Cloud, Cloudflare Pages, GitHub Actions release). В этой VPS-платформе
+> hosted-инфраструктуры нет, а команды из него (`supabase link`, `db push`, `functions deploy`, `wrangler`, release workflow)
+> могли бы затронуть коммерческий оригинал. Актуальная эксплуатация — [infra/README.md](../../infra/README.md) и `CLAUDE.md`.
+> Production-идентификаторы в тексте заменены на `<...REDACTED>`.
+
 # ACCEPTANCE: фактически выполненные проверки
 
 Окружение: Windows, Node 22.23, pnpm 10.33, Docker 29.4, локальный Supabase (CLI 2.120, Postgres 17) с миграциями из
@@ -138,7 +144,7 @@ workflow: `supabase db diff` пишет «No schema changes found» в stderr, �
 **Не проверено:** работа кнопки канала через `openTelegramLink` в настоящем Telegram-клиенте и поведение навигации при открытой
 экранной клавиатуре на реальных Android/iOS. Скрытие навигации при открытой клавиатуре автотестами не покрыто.
 
-## Диагностика hosted Supabase 17.10.2026 (`xcbugcjmddtubytpvffa`)
+## Диагностика hosted Supabase 17.10.2026 (`<ORIGINAL-PRODUCTION-REF-REDACTED>`)
 
 Состояние **на момент диагностики, до `db push`**: миграции не применены, деплоя нет. Ниже только наблюдённые тогда факты;
 текущее состояние см. в разделах «Применение миграций» и «Применение исправления прав на hosted — 18.10.2026».
@@ -148,7 +154,7 @@ workflow: `supabase db diff` пишет «No schema changes found» в stderr, �
 | Supabase MCP в сессии агента | ❌ недоступен (в наборе инструментов сессии нет ни одного Supabase-инструмента) |
 | `pnpm exec supabase projects list` (CLI 2.120.0) | ❌ `AccessTokenRequiredError`; `supabase/.temp/project-ref` отсутствует (проект не привязан) |
 | Переменные `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `TELEGRAM_BOT_TOKEN` в shell | не заданы |
-| Бандл `https://miniappdemo.pages.dev/assets/index-CK1xbvHn.js` | ✅ единственный Supabase URL: `https://xcbugcjmddtubytpvffa.supabase.co`, ключ формата `sb_publishable_*` |
+| Бандл `https://miniappdemo.pages.dev/assets/index-CK1xbvHn.js` | ✅ единственный Supabase URL: `https://<ORIGINAL-PRODUCTION-REF-REDACTED>.supabase.co`, ключ формата `sb_publishable_*` |
 | `GET /rest/v1/shops` и `/rest/v1/products` (publishable key) | ❌ 404 `PGRST205` «Could not find the table 'public.shops'» |
 | `GET /storage/v1/bucket/shop-media` | ❌ `NoSuchBucket` |
 | `OPTIONS /functions/v1/checkout` | ❌ 404 «Requested function was not found» |
@@ -158,13 +164,13 @@ workflow: `supabase db diff` пишет «No schema changes found» в stderr, �
 нет бакета `shop-media`, не задеплоены Edge Functions и нет tenant `noir-vapor`. История миграций удалённой БД не проверена:
 без доступа к БД/Management API её не прочитать.
 
-## Применение миграций в hosted Supabase 17.10.2026 (`xcbugcjmddtubytpvffa`)
+## Применение миграций в hosted Supabase 17.10.2026 (`<ORIGINAL-PRODUCTION-REF-REDACTED>`)
 
 Выполнено после подтверждения владельца. Edge Functions, секреты, tenant seed/publish **не запускались**.
 
 | Проверка | Команда | Результат |
 | --- | --- | --- |
-| Привязка проекта | сравнение `supabase/.temp/project-ref` с `xcbugcjmddtubytpvffa` (до dry-run и повторно перед push) | ✅ `PROJECT_REF_MATCH` |
+| Привязка проекта | сравнение `supabase/.temp/project-ref` с `<ORIGINAL-PRODUCTION-REF-REDACTED>` (до dry-run и повторно перед push) | ✅ `PROJECT_REF_MATCH` |
 | Предварительная проверка | `pnpm exec supabase db push --dry-run` | ✅ exit 0, к отправке 6 миграций, seeds/roles нет |
 | Применение | `pnpm exec supabase db push --yes` | ✅ exit 0, применены все 6 миграций, ошибок нет |
 | История миграций | `pnpm exec supabase migration list` | ✅ у всех 6 версий `local` = `remote` |
@@ -188,7 +194,7 @@ default privileges схемы `public` отдельно выдают `EXECUTE` �
 
 Миграция `supabase/migrations/20261017090000_harden_function_privileges.sql` 17.10.2026 была сначала применена только к
 локальному Supabase (`supabase migration up --local`, без `db reset`). 18.10.2026 она применена к hosted-проекту
-`xcbugcjmddtubytpvffa`; результаты проверки на hosted см. в разделе «Применение исправления прав на hosted — 18.10.2026».
+`<ORIGINAL-PRODUCTION-REF-REDACTED>`; результаты проверки на hosted см. в разделе «Применение исправления прав на hosted — 18.10.2026».
 
 **Причина.** Миграции применяет роль `postgres` (владелец всех 14 функций и локально, и на hosted). На hosted действует
 `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS/TABLES/SEQUENCES TO anon, authenticated, service_role`,
@@ -254,7 +260,7 @@ Defaults для `service_role` сохранены. Default privileges роли `
 
 ## Применение исправления прав на hosted — 18.10.2026
 
-Проект: `xcbugcjmddtubytpvffa`. Миграция: `supabase/migrations/20261017090000_harden_function_privileges.sql`.
+Проект: `<ORIGINAL-PRODUCTION-REF-REDACTED>`. Миграция: `supabase/migrations/20261017090000_harden_function_privileges.sql`.
 Выполнено после подтверждения владельца. Edge Functions, секреты, Auth и tenants **не изменялись**, данные не создавались.
 Ключи в документ и в вывод команд не попадали.
 
@@ -262,7 +268,7 @@ Defaults для `service_role` сохранены. Default privileges роли `
 
 | Проверка | Команда | Результат |
 | --- | --- | --- |
-| Привязка проекта | `type supabase\.temp\project-ref` | ✅ `xcbugcjmddtubytpvffa` |
+| Привязка проекта | `type supabase\.temp\project-ref` | ✅ `<ORIGINAL-PRODUCTION-REF-REDACTED>` |
 | Предварительная проверка | `pnpm exec supabase db push --dry-run` | ✅ exit 0, к отправке ровно 1 миграция `20261017090000_harden_function_privileges.sql` |
 | Применение | `pnpm exec supabase db push --yes` | ✅ exit 0, «Applying migration 20261017090000_harden_function_privileges.sql… Finished supabase db push» |
 | История миграций | `pnpm exec supabase migration list` (после push и повторно перед HTTP-проверкой) | ✅ 7 из 7 версий, у `20261017090000` `local` = `remote` |
@@ -277,7 +283,7 @@ Defaults для `service_role` сохранены. Default privileges роли `
 
 **HTTP-проверка через публичные ключи (фактический результат для `anon`)**
 
-`POST https://xcbugcjmddtubytpvffa.supabase.co/rest/v1/rpc/<функция>`. Ключи получены через `supabase projects api-keys`
+`POST https://<ORIGINAL-PRODUCTION-REF-REDACTED>.supabase.co/rest/v1/rpc/<функция>`. Ключи получены через `supabase projects api-keys`
 и использованы только в памяти временного скрипта (скрипт удалён). `service_role` не использовался. Аргументы выбраны так,
 чтобы при открытом доступе ответ был другим: `create_order` с `p_customer_tg_id = 0` выбросил бы `invalid_customer` (P0001)
 до любых записей; `get_customer_orders` с несуществующим slug и `p_customer_tg_id = 0` только читает и вернул бы `200 []`.
@@ -302,8 +308,8 @@ Defaults для `service_role` сохранены. Default privileges роли `
 
 | Проверка | Команда | Результат |
 | --- | --- | --- |
-| Развёрнутые функции | `pnpm exec supabase functions list --project-ref xcbugcjmddtubytpvffa` | ❌ список пуст: `checkout` и `my-orders` **не развёрнуты** |
-| Секреты | `pnpm exec supabase secrets list --project-ref xcbugcjmddtubytpvffa` | ⚠️ есть только `SUPABASE_DB_URL`; `TELEGRAM_BOT_TOKEN` **отсутствует** (обязателен: `requireEnv` в `supabase/functions/_shared/auth.ts`); `ALLOWED_ORIGINS` **не настроен** (по коду CORS по умолчанию `*`) |
+| Развёрнутые функции | `pnpm exec supabase functions list --project-ref <ORIGINAL-PRODUCTION-REF-REDACTED>` | ❌ список пуст: `checkout` и `my-orders` **не развёрнуты** |
+| Секреты | `pnpm exec supabase secrets list --project-ref <ORIGINAL-PRODUCTION-REF-REDACTED>` | ⚠️ есть только `SUPABASE_DB_URL`; `TELEGRAM_BOT_TOKEN` **отсутствует** (обязателен: `requireEnv` в `supabase/functions/_shared/auth.ts`); `ALLOWED_ORIGINS` **не настроен** (по коду CORS по умолчанию `*`) |
 
 `SUPABASE_URL` и `SUPABASE_SERVICE_ROLE_KEY` hosted Supabase обычно подставляет в Edge Functions сам; пока функции
 не развёрнуты, это не проверено.
