@@ -10,11 +10,19 @@
 # to the CI project only (this file is merged only with `-p vpslocalappshablon-ci`); the live containers are not affected.
 #   CPU ceilings (`cpus` = CFS quota, a hard ceiling, so their sum bounds the stack):
 #     db 0.65 + functions 0.45 + storage 0.10 + rest 0.10 + auth 0.10 + api-gw 0.10 + meta 0.05 + mailpit 0.05 = 1.60 vCPU
-#     The test runner (vitest + supabase CLI, NOT in Docker) gets the remaining 0.40 vCPU: the operator starts it as
-#     `systemd-run --scope -p CPUQuota=40% ... ci-stack.sh test`. Total CI budget = 2.0 vCPU; the live stack keeps >= 2 vCPU.
+#     The test runner (vitest + supabase CLI, NOT in Docker) gets the remaining 0.40 vCPU: `ci-stack.sh test` re-executes itself
+#     under `systemd-run --scope -p CPUQuota=40%` and verifies the cgroup (`nice` does not cap CPU and is never a substitute).
+#     Total CI budget = 1.60 + 0.40 = 2.0 vCPU; the live stack keeps >= 2 of the 4 vCPU. The budget is the SUM of the ceilings of
+#     the services that can run together, not the ceiling of any single container.
 #   RAM ceilings (`mem_limit`): db 1g + functions 768m + storage 512m + auth 384m + rest 384m + meta 256m + api-gw 256m
 #     + mailpit 128m = 3712 MiB. `memswap_limit` equals `mem_limit`: a CI container cannot push into the host's 512 MB swap.
-#   studio and caddy are NOT started by `ci-stack.sh up`; they only carry small caps in case someone starts them by hand.
+#     The db is 1 GiB with shared_buffers = 256MB (PG_SHARED_BUFFERS in the CI .env, enforced by ci-stack.sh check_ci_env).
+#   studio and caddy are NOT part of the CI budget: they sit in the profile `ci-disabled`, which nothing enables, so neither
+#   `ci-stack.sh` nor a plain `up` starts them (starting one by hand means naming it explicitly, which is not part of any CI flow).
+#
+# This file is installed into ci-stack/ ONLY by `ci-stack.sh up` (prepare), from incoming/docker-compose.ci.yml after its SHA-256 matches
+# incoming/docker-compose.ci.yml.sha256 (written by ci-sync-src.sh). Every compose call re-verifies it. scripts/lib/ci-stack.test.ts
+# checks the budget above against this file.
 services:
   db:
     container_name: supabase_db_vpslocalappshablon
@@ -44,6 +52,7 @@ services:
     memswap_limit: 256m
   studio:
     container_name: vpslocalappshablon-ci-studio
+    profiles: ["ci-disabled"]
     cpus: 0.20
     memswap_limit: 768m
   api-gw:
@@ -52,6 +61,7 @@ services:
     memswap_limit: 256m
   caddy:
     container_name: vpslocalappshablon-ci-caddy
+    profiles: ["ci-disabled"]
     cpus: 0.05
     memswap_limit: 128m
   mailpit:

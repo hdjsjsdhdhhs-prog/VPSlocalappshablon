@@ -47,7 +47,10 @@ Node v22.23.5 (tarball nodejs.org, проверка SHA-256, `/opt/vpslocalappsh
 
 1. Прочитать `CHANGELOG`/`versions.md` upstream (`docker/versions.md` в репозитории supabase) между тегами; убедиться, что major PostgreSQL не меняется.
 2. Полный бэкап: `/opt/vpslocalappshablon/scripts/backup.sh full` (+ `vault-key-backup.sh backup`), проверить `backup/status.json`.
-3. Проверить на CI-стеке: изменить тег в `infra/supabase/docker-compose.yml`, `ci-stack.sh reset && ci-stack.sh up && ci-stack.sh test`.
+3. Проверить на CI-стеке **без сброса CI-БД**: изменить тег в `infra/supabase/docker-compose.yml`, `ci-sync-src.sh`, затем на VPS
+   `ci-stack.sh up && ci-stack.sh test` (`up` пересоздаёт только контейнеры, существующая CI-БД и её миграции сохраняются).
+   `ci-stack.sh reset` в процедуру не входит: условия и обязательная проверка холодной копии — в `infra/README.md`, раздел «CI-стек».
+   CI-стек использует закреплённый override `infra/ci/docker-compose.ci.yml` (БД 1 ГиБ, `shared_buffers=256MB`, ≤ 1,60 vCPU на все контейнеры).
 4. Рабочий стек: заменить `docker-compose.yml`, `docker compose -p vpslocalappshablon --env-file .env pull <сервис>`, затем
    `up -d <сервис>` (по одному сервису; db — последним и только минорное обновление).
 5. `scripts/smoke.sh`, `scripts/status.sh`. Записать новую версию в этот файл и в `VPS_DEPLOYMENT_LOG.md`.

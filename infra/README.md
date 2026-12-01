@@ -43,6 +43,53 @@ Docker: compose project `vpslocalappshablon`; контейнеры `vpslocalapps
 | `ci-stack.sh`, `ci-sync-src.sh` | VPS / Git Bash | изолированный CI-стек + интеграционные тесты |
 | `release.sh` | Git Bash на рабочей машине | полный релиз: проверки → сборка → загрузка → миграции → функции → статика → smoke |
 
+## CI-стек (`ci-sync-src.sh`, `ci-stack.sh`)
+
+Изолированный стек для интеграционных тестов: compose project строго `vpslocalappshablon-ci`, каталог `/opt/vpslocalappshablon/ci-stack`,
+свои тома, сеть, секреты (`ci-stack/.env`, 600, создаётся оператором один раз, из рабочего `.env` не копируется) и своя БД.
+Рабочий стек и его `.env` не используются как конфигурация и не меняются (рабочий `.env` читается только внутри shell, чтобы
+доказать, что секреты CI от него отличаются; значения не выводятся).
+
+**Обычный запуск (БД не сбрасывается):**
+
+```bash
+# рабочая машина, Git Bash: исходники, скрипты и compose-override + SHA-256 override
+VPS_HOST=<ip> VPS_KEY=<ключ> VPS_KNOWN_HOSTS=<known_hosts> bash infra/scripts/ci-sync-src.sh
+# VPS
+/opt/vpslocalappshablon/scripts/ci-stack.sh up      # создаёт или запускает стек; существующая CI-БД и журнал миграций сохраняются
+/opt/vpslocalappshablon/scripts/ci-stack.sh test    # интеграционные тесты; раннер сам запускается под systemd-run CPUQuota=40%
+/opt/vpslocalappshablon/scripts/ci-stack.sh stop    # остановка, данные остаются
+```
+
+* `up` никогда не вызывает `reset`. Миграции применяются только в пустую CI-БД (журнал пуст); в непустой они не повторяются и не
+  откатываются. Каждый `up` выставляет пароль роли `postgres` CI-БД (нужен тестовому CLI) и перезапускает `rest`/`storage`.
+* **Одна версия compose.** `ci-stack.sh` использует только `ci-stack/docker-compose.yml` и `ci-stack/docker-compose.ci.yml`.
+  Их ставит `up` (атомарно, через временный файл и `mv`) из `ci-src/infra/supabase/docker-compose.yml` и
+  `incoming/docker-compose.ci.yml`; хэш override сверяется с `incoming/docker-compose.ci.yml.sha256` (его пишет `ci-sync-src.sh`).
+  Каждый вызов compose заново проверяет оба файла: устаревший файл — остановка с указанием выполнить `up`, не тихая работа со
+  старой конфигурацией. `test` дополнительно проверяет, что контейнер БД создан с актуальными лимитами. Рабочий
+  `docker-compose.yml` не используется.
+* **Ресурсы** (сумма потолков одновременно работающих контейнеров, а не потолок одного):
+
+  | | |
+  | --- | --- |
+  | БД | 1 ГиБ RAM (без swap), 0,65 vCPU, `shared_buffers = 256MB` (`PG_SHARED_BUFFERS` в CI `.env`, проверяется) |
+  | Все контейнеры CI (8 сервисов `up`) | ≤ 1,60 vCPU, ≤ 3712 МиБ RAM; `studio` и `caddy` отключены (профиль `ci-disabled`) |
+  | Тестовый раннер | `systemd-run --scope -p CPUQuota=40%` (включается автоматически; `nice` лимит CPU не даёт и не заменяет его) |
+  | Итого CI | ≤ 2,0 vCPU из 4; рабочему стеку остаётся ≥ 2 vCPU |
+
+**`reset` — не часть обычного сценария.** Он удаляет CI-контейнеры, тома и каталоги данных CI-БД и рассматривается только если
+CI-БД нельзя починить или стек нужно пересоздать с нуля (повреждённый кластер, смена major PostgreSQL по отдельному плану). Не
+использовать для «чистого прогона» тестов и при обновлении образов. Перед ним обязательна проверенная холодная копия *этой* БД:
+
+1. остановить CI (`ci-stack.sh stop`), убедиться, что контейнер БД не запущен и нет `postmaster.pid`;
+2. скопировать `ci-stack/volumes/db/data` и `wal-archive` в новый каталог внутри `/opt/vpslocalappshablon/ci-backups/`
+   (`rsync -aHAX --numeric-ids`, каталог копии 700), составить `SHA256SUMS` и проверить его (`sha256sum -c`);
+3. запускать только так: `CI_RESET_CONFIRM=destroy-ci-database-vpslocalappshablon-ci CI_RESET_BACKUP=<каталог копии> ci-stack.sh reset`.
+   Скрипт сам проверит манифест копии и что `system_identifier` копии совпадает с удаляемой БД; без этого он ничего не удаляет.
+
+Копии в `ci-backups/` — локальные точки отката, не off-site; их не удаляют вместе с `reset`.
+
 ## Релиз (`release.sh`)
 
 ```bash

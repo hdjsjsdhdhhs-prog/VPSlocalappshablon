@@ -21,6 +21,10 @@ sum=$(sha256sum "$T/src.tgz" | cut -d' ' -f1)
 echo "sending $(tar -tzf "$T/src.tgz" | wc -l) files, sha256 $sum"
 scp "${O[@]}" "$T/src.tgz" "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/src.tgz"
 scp "${O[@]}" infra/ci/docker-compose.ci.yml "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/docker-compose.ci.yml"
+# SHA-256 pin of the CI compose override (of the content with CR removed, as it is stored on the VPS). ci-stack.sh installs and runs
+# ONLY the override that matches this pin, so a stale or hand-edited file can never be used silently.
+printf '%s  docker-compose.ci.yml\n' "$(sed 's/\r$//' infra/ci/docker-compose.ci.yml | sha256sum | cut -d' ' -f1)" > "$T/docker-compose.ci.yml.sha256"
+scp "${O[@]}" "$T/docker-compose.ci.yml.sha256" "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/docker-compose.ci.yml.sha256"
 scp "${O[@]}" infra/scripts/*.sh "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/"
 scp -r "${O[@]}" infra/supabase/edge-runtime "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/"
 # The remote part: verify the transfer, unpack, install with the pnpm version pinned by package.json (packageManager).
@@ -32,7 +36,8 @@ R=/opt/vpslocalappshablon
 cd "$R"
 echo "$sum  incoming/src.tgz" | sha256sum -c --status - || { echo "STOPPED: src.tgz checksum differs after the transfer" >&2; exit 1; }
 tar -tzf incoming/src.tgz >/dev/null || { echo "STOPPED: src.tgz is not a valid archive" >&2; exit 1; }
-sed -i 's/\r$//' incoming/*.sh incoming/docker-compose.ci.yml
+sed -i 's/\r$//' incoming/*.sh incoming/docker-compose.ci.yml incoming/docker-compose.ci.yml.sha256
+(cd incoming && sha256sum -c --status docker-compose.ci.yml.sha256) || { echo "STOPPED: incoming/docker-compose.ci.yml does not match its SHA-256 pin" >&2; exit 1; }
 (cd incoming/edge-runtime && sha256sum -c --quiet SHA256SUMS) || { echo "STOPPED: edge-runtime files do not match SHA256SUMS" >&2; exit 1; }
 mkdir -p ci-src
 tar -xzf incoming/src.tgz -C ci-src || { echo "STOPPED: unpacking src.tgz failed" >&2; exit 1; }
