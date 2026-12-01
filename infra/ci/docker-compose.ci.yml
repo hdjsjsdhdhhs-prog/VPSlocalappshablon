@@ -9,7 +9,10 @@
 # RESOURCE BUDGET of the CI stack (the 8 services `ci-stack.sh up` starts), on the shared 4 vCPU / 7.9 GB host. These caps apply
 # to the CI project only (this file is merged only with `-p vpslocalappshablon-ci`); the live containers are not affected.
 #   CPU ceilings (`cpus` = CFS quota, a hard ceiling, so their sum bounds the stack):
-#     db 0.65 + functions 0.45 + storage 0.10 + rest 0.10 + auth 0.10 + api-gw 0.10 + meta 0.05 + mailpit 0.05 = 1.60 vCPU
+#     db 0.60 + functions 0.40 + storage 0.10 + rest 0.10 + auth 0.10 + api-gw 0.10 + meta 0.15 + mailpit 0.05 = 1.60 vCPU
+#     meta got 0.15 (was 0.05): at 0.05 postgres-meta needed ~5 minutes to start listening and its own healthcheck (a fresh `node`
+#     process, ~1 CPU-second per probe) could not finish inside the 5 s timeout, so Docker reported it unhealthy although it was
+#     alive. db and functions gave up 0.05 each for it; the sum is unchanged.
 #     The test runner (vitest + supabase CLI, NOT in Docker) gets the remaining 0.40 vCPU: `ci-stack.sh test` re-executes itself
 #     under `systemd-run --scope -p CPUQuota=40%` and verifies the cgroup (`nice` does not cap CPU and is never a substitute).
 #     Total CI budget = 1.60 + 0.40 = 2.0 vCPU; the live stack keeps >= 2 of the 4 vCPU. The budget is the SUM of the ceilings of
@@ -31,7 +34,7 @@ services:
     ports:
       - "127.0.0.1:54422:5432"
     # Fixed here (wins over DB_MEMORY_LIMIT of the base file), so the cap does not depend on the CI .env.
-    cpus: 0.65
+    cpus: 0.60
     mem_limit: 1g
     memswap_limit: 1g
   auth:
@@ -48,8 +51,22 @@ services:
     memswap_limit: 512m
   meta:
     container_name: vpslocalappshablon-ci-meta
-    cpus: 0.05
+    cpus: 0.15
     memswap_limit: 256m
+    # The base file defines no healthcheck for meta (it comes from the image: same command, interval 5s, timeout 5s, start_period 0).
+    # Same probe as the image's: the REAL /health endpoint must answer HTTP 200, otherwise the check fails. Only the timing is adapted
+    # to the CPU ceiling: a probe is a new `node` process (~1 CPU-second), so
+    #   timeout 15s       - a probe needs ~7 s of wall time at 0.15 vCPU; 15 s leaves room, a hung service still fails every probe;
+    #   start_period 180s - failures during the first 3 minutes do not count (the first start under the ceiling is slow); a first
+    #                       success makes the container healthy immediately;
+    #   interval 30s      - at 5 s the probes alone would eat more than half of the 0.15 vCPU ceiling and starve meta itself;
+    #   retries 3         - unchanged: three consecutive failed probes mark the container unhealthy.
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8080/health').then((r) => {if (r.status !== 200) throw new Error(r.status)})\""]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 180s
   studio:
     container_name: vpslocalappshablon-ci-studio
     profiles: ["ci-disabled"]
@@ -71,7 +88,7 @@ services:
   functions:
     container_name: supabase_edge_runtime_vpslocalappshablon
     # Fixed here (the base file reads FUNCTIONS_MEMORY_LIMIT); equals the value the CI .env has used so far.
-    cpus: 0.45
+    cpus: 0.40
     mem_limit: 768m
     memswap_limit: 768m
     # Reaches the mock Telegram Bot API that runs on the host (172.30.0.1:54390), never the real Telegram.

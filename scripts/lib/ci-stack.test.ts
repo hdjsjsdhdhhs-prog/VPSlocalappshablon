@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { codeLines, cpuBudget, extractBashFunction, extractCaseBranch, memoryBudgetBytes, mergeServices, parseBytes, parseProfiles, parseServices, runnableServices, serviceOf } from './ci-compose';
+import { codeLines, cpuBudget, extractBashFunction, extractCaseBranch, memoryBudgetBytes, mergeServices, nestedOf, parseBytes, parseProfiles, parseSeconds, parseServices, runnableServices, serviceOf } from './ci-compose';
 import { REPO_ROOT } from './edge-functions';
 
 const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), 'utf8').replaceAll('\r', '');
@@ -67,13 +67,60 @@ describe('CI resource budget (sum of what runs together, not per container)', ()
     expect(codeLines(SCRIPT).filter((l) => /(^|[;&|]\s*|exec\s+)(nice|renice)\s/.test(l))).toEqual([]);
   });
 
-  it('the database has 1 GiB RAM, no swap, 0.65 vCPU and PG_SHARED_BUFFERS is enforced as 256MB', () => {
+  it('the CPU ceilings are exactly db 0.60, functions 0.40, storage/rest/auth/api-gw 0.10, meta 0.15, mailpit 0.05 = 1.60 vCPU', () => {
+    const want = { db: 0.6, functions: 0.4, storage: 0.1, rest: 0.1, auth: 0.1, 'api-gw': 0.1, meta: 0.15, mailpit: 0.05 };
+    expect(Object.fromEntries(runnable.map((n) => [n, Number(serviceOf(merged, n).cpus)]))).toEqual(want);
+    expect(cpuBudget(merged, runnable)).toBe(1.6); // the whole budget is used and not exceeded (the sum is rounded to 0.001)
+    expect(Object.values(want).reduce((a, b) => a + b, 0)).toBeCloseTo(1.6, 10);
+    expect(Number(serviceOf(merged, 'db').cpus)).toBeGreaterThanOrEqual(0.6);
+    expect(Number(serviceOf(merged, 'functions').cpus)).toBeGreaterThanOrEqual(0.4);
+    expect(Number(serviceOf(merged, 'meta').cpus)).toBeGreaterThanOrEqual(0.15);
+  });
+
+  it('the RAM ceilings are unchanged: db 1g, functions 768m, and memswap_limit equals mem_limit everywhere', () => {
+    const ram = Object.fromEntries(runnable.map((n) => [n, parseBytes(serviceOf(merged, n).mem_limit ?? '') / 1024 ** 2]));
+    expect(ram).toEqual({ db: 1024, functions: 768, storage: 512, auth: 384, rest: 384, meta: 256, 'api-gw': 256, mailpit: 128 });
+    for (const n of runnable) expect(parseBytes(serviceOf(merged, n).memswap_limit ?? ''), n).toBe(parseBytes(serviceOf(merged, n).mem_limit ?? ''));
+    expect(parseBytes(serviceOf(merged, 'functions').mem_limit ?? '')).toBe(768 * 1024 ** 2);
+  });
+
+  it('the meta healthcheck probes the real /health endpoint and only its timing is adapted to the CPU ceiling', () => {
+    const hc = nestedOf(OVERRIDE, 'meta', 'healthcheck');
+    // the probe: HTTP GET /health of postgres-meta on its port, failing unless the status is exactly 200
+    expect(hc.test).toContain('CMD-SHELL');
+    expect(hc.test).toContain("fetch('http://localhost:8080/health')");
+    expect(hc.test).toContain('r.status !== 200');
+    expect(hc.test).toContain('throw new Error');
+    // a probe that cannot fail is not a probe
+    expect(hc.test).not.toMatch(/\|\|\s*(true|:|exit\s+0)|;\s*(true|exit\s+0)|\bexit\s+0\b|\btrue\b|NONE|disable/i);
+    expect(BASE).toMatch(/PG_META_PORT: 8080/); // the endpoint is the one postgres-meta really listens on
+    expect(parseSeconds(hc.timeout ?? '')).toBe(15);
+    expect(parseSeconds(hc.start_period ?? '')).toBe(180);
+    expect(Number(hc.retries)).toBeGreaterThanOrEqual(3); // not weakened: three consecutive failures are still unhealthy
+    const interval = parseSeconds(hc.interval ?? '');
+    expect(interval).toBeGreaterThanOrEqual(15); // a probe is a fresh node process (~1 CPU-second): too frequent probes starve meta
+    expect(interval).toBeLessThanOrEqual(60);
+    expect(parseSeconds(hc.timeout ?? '')).toBeLessThan(interval);
+    expect(serviceOf(merged, 'meta').cpus).toBe('0.15');
+  });
+
+  it('the helpers read durations and nested blocks', () => {
+    expect(parseSeconds('15s')).toBe(15);
+    expect(parseSeconds('3m')).toBe(180);
+    expect(parseSeconds('1m30s')).toBe(90);
+    expect(parseSeconds('180')).toBe(180);
+    expect(() => parseSeconds('soon')).toThrow(/unsupported duration/);
+    expect(nestedOf('services:\n  a:\n    healthcheck:\n      timeout: 5s # c\n      test: ["CMD", "x"]\n    other: 1\n  b:\n    healthcheck:\n      timeout: 9s\n', 'a', 'healthcheck')).toEqual({ timeout: '5s', test: '["CMD", "x"]' });
+    expect(() => nestedOf('services:\n  a:\n    cpus: 1\n', 'a', 'healthcheck')).toThrow(/no healthcheck block/);
+  });
+
+  it('the database has 1 GiB RAM, no swap, 0.60 vCPU and PG_SHARED_BUFFERS is enforced as 256MB', () => {
     const db = serviceOf(merged, 'db');
     expect(parseBytes(db.mem_limit ?? '')).toBe(1024 ** 3);
     expect(parseBytes(db.memswap_limit ?? '')).toBe(1024 ** 3);
-    expect(Number(db.cpus)).toBe(0.65);
+    expect(Number(db.cpus)).toBe(0.6);
     expect(/^DB_MEM_BYTES=(\d+)$/m.exec(SCRIPT)?.[1]).toBe(String(1024 ** 3));
-    expect(/^DB_NANO_CPUS=(\d+)$/m.exec(SCRIPT)?.[1]).toBe(String(0.65 * 1e9));
+    expect(/^DB_NANO_CPUS=(\d+)$/m.exec(SCRIPT)?.[1]).toBe('600000000');
     expect(extractBashFunction(SCRIPT, 'check_ci_env')).toContain('PG_SHARED_BUFFERS=256MB');
     expect(BASE).toContain('shared_buffers=${PG_SHARED_BUFFERS:-512MB}'); // the value comes from the CI .env, which is checked
   });
@@ -393,7 +440,7 @@ describe.skipIf(!dockerCompose)('docker compose config (placeholder variables on
       { encoding: 'utf8', cwd: dir },
     );
     expect(r.status, r.stderr.replace(/\S*(KEY|SECRET|PASSWORD)\S*/gi, '<redacted>')).toBe(0);
-    const config = JSON.parse(r.stdout) as { name: string; services: Record<string, { cpus?: number | string; mem_limit?: number | string; memswap_limit?: number | string; container_name?: string; command?: string[]; ports?: { host_ip?: string }[] }> };
+    const config = JSON.parse(r.stdout) as { name: string; services: Record<string, { cpus?: number | string; mem_limit?: number | string; memswap_limit?: number | string; container_name?: string; command?: string[]; ports?: { host_ip?: string }[]; healthcheck?: { test?: string[]; interval?: string; timeout?: string; retries?: number; start_period?: string } }> };
     expect(config.name).toBe('vpslocalappshablon-ci');
     expect(Object.keys(config.services).sort()).toEqual([...upList].sort());
     const cpu = Object.values(config.services).reduce((sum, s) => sum + Number(s.cpus), 0);
@@ -401,8 +448,20 @@ describe.skipIf(!dockerCompose)('docker compose config (placeholder variables on
     const db = config.services.db;
     expect(Number(db?.mem_limit)).toBe(1024 ** 3);
     expect(Number(db?.memswap_limit)).toBe(1024 ** 3);
-    expect(Number(db?.cpus)).toBe(0.65);
+    expect(Number(db?.cpus)).toBe(0.6);
     expect(db?.command).toContain('shared_buffers=256MB');
+    expect(Math.round(cpu * 1000) / 1000).toBe(1.6);
+    expect(Number(config.services.functions?.mem_limit)).toBe(768 * 1024 ** 2);
+    for (const [name, s] of Object.entries(config.services)) expect(Number(s.memswap_limit), `${name} memswap_limit`).toBe(Number(s.mem_limit));
+    // meta: 0.15 vCPU and the explicit healthcheck as Docker will receive it
+    const meta = config.services.meta;
+    expect(Number(meta?.cpus)).toBe(0.15);
+    expect(meta?.healthcheck?.test?.join(' ')).toContain("fetch('http://localhost:8080/health')");
+    expect(meta?.healthcheck?.test?.join(' ')).toContain('r.status !== 200');
+    expect(meta?.healthcheck?.retries).toBe(3);
+    expect(meta?.healthcheck?.timeout).toBe('15s');
+    expect(meta?.healthcheck?.interval).toBe('30s');
+    expect(meta?.healthcheck?.start_period).toBe('3m0s');
     for (const [name, s] of Object.entries(config.services)) {
       expect(s.container_name, name).toMatch(/^(vpslocalappshablon-ci-|supabase_db_vpslocalappshablon$|supabase_edge_runtime_vpslocalappshablon$)/);
       for (const p of s.ports ?? []) expect(p.host_ip, `${name} published port`).toBe('127.0.0.1');

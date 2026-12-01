@@ -39,6 +39,54 @@ export function parseServices(yaml: string): Services {
   return out;
 }
 
+/**
+ * Scalar entries of a nested block of one service: `services:` -> `<service>:` (2 spaces) -> `<key>:` (4 spaces) -> entries (6 spaces),
+ * e.g. a healthcheck. Inline lists such as `test: [...]` are returned as the raw text. A missing block is an error.
+ */
+export function nestedOf(yaml: string, service: string, key: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  let inServices = false;
+  let inService = false;
+  let inBlock = false;
+  let found = false;
+  for (const raw of yaml.replaceAll('\r', '').split('\n')) {
+    if (/^\s*(#.*)?$/.test(raw)) continue;
+    if (/^\S/.test(raw)) {
+      inServices = /^services:\s*$/.test(raw);
+      inService = false;
+      inBlock = false;
+      continue;
+    }
+    if (!inServices) continue;
+    const svc = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(raw);
+    if (svc?.[1]) {
+      inService = svc[1] === service;
+      inBlock = false;
+      continue;
+    }
+    if (!inService) continue;
+    if (/^ {4}\S/.test(raw)) {
+      inBlock = new RegExp(`^ {4}${key}:\\s*$`).test(raw);
+      found ||= inBlock;
+      continue;
+    }
+    const entry = /^ {6}([A-Za-z0-9_]+):\s*(.*?)\s*$/.exec(raw);
+    if (inBlock && entry?.[1]) out[entry[1]] = (entry[2] ?? '').startsWith('[') ? (entry[2] ?? '') : (entry[2] ?? '').replace(/\s+#.*$/, '');
+  }
+  if (!found) throw new Error(`service ${service} has no ${key} block`);
+  return out;
+}
+
+/** `30s`, `3m`, `1m30s`, `180` (seconds) -> seconds. */
+export function parseSeconds(value: string): number {
+  const m = /^(?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)s)?$/.exec(value.trim());
+  if (!m || value.trim() === '') {
+    if (/^\d+$/.test(value.trim())) return Number(value.trim());
+    throw new Error(`unsupported duration: ${value}`);
+  }
+  return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
+}
+
 /** The properties of one service; a missing service is an error, never an empty budget. */
 export function serviceOf(services: Services, name: string): ServiceProps {
   const props = services[name];

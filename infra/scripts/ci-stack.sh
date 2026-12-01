@@ -41,7 +41,7 @@ OVERRIDE_PIN=$INCOMING/docker-compose.ci.yml.sha256
 # Budget: containers 1.60 vCPU (override file) + test runner 0.40 vCPU = 2.0 vCPU of the 4; the live stack keeps >= 2 vCPU.
 RUNNER_CPU_QUOTA=40%
 DB_MEM_BYTES=1073741824
-DB_NANO_CPUS=650000000
+DB_NANO_CPUS=600000000
 RESET_TOKEN=destroy-ci-database-vpslocalappshablon-ci
 SCRIPT=$(readlink -f "$0")
 export PATH="$ROOT/tools/node/bin:$PATH"
@@ -97,7 +97,7 @@ install_ci_compose() {
   require_current_compose
 }
 DC() { guard; require_current_compose; docker compose -p "$PROJECT" -f "$CI_BASE" -f "$CI_OVERRIDE" --env-file "$CI/.env" "$@"; }
-# The database container, if it exists, must have been created from the current override (1 GiB RAM, 0.65 vCPU, no swap, CI project).
+# The database container, if it exists, must have been created from the current override (1 GiB RAM, 0.60 vCPU, no swap, CI project).
 check_db_limits() {
   local got want="$DB_MEM_BYTES $DB_MEM_BYTES $DB_NANO_CPUS $PROJECT"
   got=$(docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{index .Config.Labels "com.docker.compose.project"}}' "$DB" 2>/dev/null) \
@@ -262,7 +262,7 @@ case "${1:-}" in
     prepare
     # No reset here, ever: an existing CI database and its migration ledger survive `up` (see migrate).
     DC --profile mailtest up -d db auth rest storage meta functions api-gw mailpit
-    check_db_limits   # the db container really runs with the current caps (1 GiB, 0.65 vCPU), not with an older configuration
+    check_db_limits   # the db container really runs with the current caps (1 GiB, 0.60 vCPU), not with an older configuration
     for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$DB" 2>/dev/null)" = healthy ] && break; sleep 2; done
     for c in vpslocalappshablon-ci-auth vpslocalappshablon-ci-storage vpslocalappshablon-ci-rest; do
       for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null)" = healthy ] && break; sleep 2; done

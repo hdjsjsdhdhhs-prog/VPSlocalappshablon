@@ -73,8 +73,9 @@ VPS_HOST=<ip> VPS_KEY=<ключ> VPS_KNOWN_HOSTS=<known_hosts> bash infra/script
 
   | | |
   | --- | --- |
-  | БД | 1 ГиБ RAM (без swap), 0,65 vCPU, `shared_buffers = 256MB` (`PG_SHARED_BUFFERS` в CI `.env`, проверяется) |
-  | Все контейнеры CI (8 сервисов `up`) | ≤ 1,60 vCPU, ≤ 3712 МиБ RAM; `studio` и `caddy` отключены (профиль `ci-disabled`) |
+  | БД | 1 ГиБ RAM (без swap), 0,60 vCPU, `shared_buffers = 256MB` (`PG_SHARED_BUFFERS` в CI `.env`, проверяется) |
+  | Все контейнеры CI (8 сервисов `up`) | ровно 1,60 vCPU (db 0,60 + functions 0,40 + meta 0,15 + storage/rest/auth/api-gw по 0,10 + mailpit 0,05), ≤ 3712 МиБ RAM (functions 768 МиБ); `memswap_limit` = `mem_limit`; `studio` и `caddy` отключены (профиль `ci-disabled`) |
+  | healthcheck `meta` | тот же настоящий запрос `GET /health` (ожидается 200), что и в образе; `timeout` 15 с, `start_period` 180 с, `interval` 30 с, `retries` 3. Проба — новый процесс `node` (~1 CPU-секунда), при 0,05 vCPU она не укладывалась в 5 с, а сам `meta` стартовал ~5 минут |
   | Тестовый раннер | `systemd-run --scope -p CPUQuota=40%` (включается автоматически; `nice` лимит CPU не даёт и не заменяет его) |
   | Итого CI | ≤ 2,0 vCPU из 4; рабочему стеку остаётся ≥ 2 vCPU |
 
