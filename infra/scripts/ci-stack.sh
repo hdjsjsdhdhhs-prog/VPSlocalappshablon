@@ -8,7 +8,11 @@
 #   ci-stack.sh reset    delete the CI containers, CI volumes and CI data (explicit names; the live stack is not named here)
 #
 # Isolation: own compose project, own network, own volumes, own data dir, loopback-only ports 544xx (never the live 3010/8000),
-# own random secrets, a NEW placeholder Telegram token that is not valid in Telegram, TELEGRAM_API_BASE = host mock.
+# own secrets, a NEW placeholder Telegram token that is not valid in Telegram, TELEGRAM_API_BASE = host mock.
+#
+# The CI .env (/opt/vpslocalappshablon/ci-stack/.env) is provisioned ONCE by the operator. This script never creates it,
+# never generates secrets and never copies the live supabase/.env: `up` and `test` stop unless check_ci_env accepts the file.
+# CPU/RAM caps of the CI containers live in infra/ci/docker-compose.ci.yml (sum of CPU ceilings: 1.6 vCPU).
 set -euo pipefail
 
 ROOT=/opt/vpslocalappshablon
@@ -25,14 +29,54 @@ DC() { docker compose -p "$PROJECT" -f "$CI/docker-compose.yml" -f "$CI/docker-c
 log() { echo "[ci-stack] $*" >&2; }
 guard() { [ "$PROJECT" = vpslocalappshablon-ci ] && [ "$CI" = /opt/vpslocalappshablon/ci-stack ] || { echo "guard failed"; exit 1; }; }
 
-b64url() { openssl enc -base64 -A | tr '+/' '-_' | tr -d '='; }
-jwt() { local h p s; h=$(printf '%s' '{"alg":"HS256","typ":"JWT"}' | b64url)
-  p=$(printf '{"role":"%s","iss":"supabase","iat":%s,"exp":%s}' "$1" "$(date +%s)" "$(( $(date +%s) + 5*365*24*3600 ))" | b64url)
-  s=$(printf '%s' "$h.$p" | openssl dgst -binary -sha256 -hmac "$2" | b64url); printf '%s' "$h.$p.$s"; }
-setkv() { if grep -q "^$2=" "$1"; then sed -i "s|^$2=.*|$2=$3|" "$1"; else echo "$2=$3" >> "$1"; fi; }
+# --- CI .env protection -------------------------------------------------------------------------------------------
+# Values are only compared inside the shell; they are never printed, logged or written anywhere. Messages name files and keys.
+envval() { { grep -m1 "^$2=" "$1" || true; } | cut -d= -f2- | tr -d '\r'; }
+env_fail() { echo "[ci-stack] CI .env rejected: $*" >&2; exit 1; }
+
+check_ci_env() {
+  local f="$CI/.env" live="$LIVE/.env" k v a bad
+  [ ! -L "$f" ] || env_fail "$f is a symbolic link"
+  [ -f "$f" ] || env_fail "$f does not exist (it is provisioned separately; it is never created here or copied from the live stack)"
+  [ -s "$f" ] || env_fail "$f is empty"
+  [ -f "$live" ] && [ -r "$live" ] || env_fail "the live .env cannot be read, so it cannot be proven that the CI secrets differ from it"
+  [ ! "$f" -ef "$live" ] || env_fail "$f is the same file as the live .env"
+  [ "$(stat -c '%a' "$f")" = 600 ] && [ "$(stat -c '%u' "$f")" = "$(id -u)" ] || env_fail "$f must have mode 600 and belong to the user running this script"
+  # 1. the credentials the stack cannot start without are present and not trivially short
+  bad=""
+  for k in JWT_SECRET ANON_KEY SERVICE_ROLE_KEY POSTGRES_PASSWORD PG_META_CRYPTO_KEY DASHBOARD_PASSWORD \
+           S3_PROTOCOL_ACCESS_KEY_ID S3_PROTOCOL_ACCESS_KEY_SECRET SECRET_KEY_BASE; do
+    v=$(envval "$f" "$k")
+    if [ "${#v}" -lt 16 ]; then bad="$bad $k"; fi
+  done
+  [ -z "$bad" ] || env_fail "missing or too short:$bad"
+  # 2. no credential-like key (not only the list above) may carry the value it has in the live .env
+  bad=""
+  for k in $(grep -oE '^[A-Za-z_0-9]+' "$f" | grep -E 'KEY|SECRET|PASSWORD|PASS|TOKEN|SALT' | grep -vx 'PASSWORD_MIN_LENGTH' | sort -u || true); do
+    v=$(envval "$f" "$k"); a=$(envval "$live" "$k")
+    if [ -n "$v" ] && [ "$v" = "$a" ]; then bad="$bad $k"; fi
+  done
+  [ -z "$bad" ] || env_fail "same value as in the live stack for:$bad"
+  # 3. everything points at the isolated CI stack: own project, ports, loopback URLs, mail sink, no real SMTP credentials
+  bad=""
+  for kv in COMPOSE_PROJECT_NAME=vpslocalappshablon-ci STORAGE_TENANT_ID=vpslocalappshablon-ci API_GW_HTTP_PORT=54421 \
+            STUDIO_HOST_PORT=54423 MAILPIT_UI_PORT=54424 APP_DOMAIN=ci.invalid API_DOMAIN=ci.invalid \
+            SMTP_HOST=mailpit SMTP_PORT=1025 SMTP_USER= SMTP_PASS=; do
+    if [ "$(envval "$f" "${kv%%=*}")" != "${kv#*=}" ]; then bad="$bad ${kv%%=*}"; fi
+  done
+  for k in SUPABASE_PUBLIC_URL API_EXTERNAL_URL SITE_URL; do
+    case "$(envval "$f" "$k")" in http://127.0.0.1:*|http://localhost:*) ;; *) bad="$bad $k";; esac
+  done
+  [ -z "$bad" ] || env_fail "not set for the isolated CI stack:$bad"
+  # identifiers of the original/hosted project are assembled from pieces, like scripts/lib/no-production-refs.test.ts
+  if grep -qiE 'supabase\.co|xcbugcjmddt''ubytpvffa|tma-shop-''showcase|miniappshablon' "$f"; then
+    env_fail "$f refers to the original or hosted project"
+  fi
+}
 
 prepare() {
   guard
+  check_ci_env   # first, before anything is created or changed
   mkdir -p "$CI"
   # compose + static config from the live directory (code, not data); app function dirs are deployed separately
   install -m 644 "$LIVE/docker-compose.yml" "$CI/docker-compose.yml"
@@ -55,31 +99,8 @@ prepare() {
   install -m 644 "$edge/main/index.ts" "$edge/main/memory-pressure.ts" "$CI/volumes/functions/main/"
   mkdir -p "$CI/volumes/storage" "$CI/volumes/db/data" "$CI/volumes/db/wal-archive"
   chown "$(docker run --rm --entrypoint id supabase/postgres:17.6.1.136 -u postgres):$(docker run --rm --entrypoint id supabase/postgres:17.6.1.136 -g postgres)" "$CI/volumes/db/wal-archive"
-  if [ ! -f "$CI/.env" ]; then
-    umask 077
-    cp "$LIVE/.env" "$CI/.env"
-    S=$(openssl rand -hex 32)
-    setkv "$CI/.env" JWT_SECRET "$S"
-    setkv "$CI/.env" ANON_KEY "$(jwt anon "$S")"
-    setkv "$CI/.env" SERVICE_ROLE_KEY "$(jwt service_role "$S")"
-    for k in POSTGRES_PASSWORD PG_META_CRYPTO_KEY DASHBOARD_PASSWORD S3_PROTOCOL_ACCESS_KEY_SECRET SECRET_KEY_BASE; do setkv "$CI/.env" "$k" "$(openssl rand -hex 24)"; done
-    setkv "$CI/.env" S3_PROTOCOL_ACCESS_KEY_ID "$(openssl rand -hex 16)"
-    setkv "$CI/.env" STORAGE_TENANT_ID vpslocalappshablon-ci
-    setkv "$CI/.env" COMPOSE_PROJECT_NAME vpslocalappshablon-ci
-    # Local-test addresses: nothing here is public.
-    setkv "$CI/.env" APP_DOMAIN ci.invalid; setkv "$CI/.env" API_DOMAIN ci.invalid
-    setkv "$CI/.env" SUPABASE_PUBLIC_URL http://127.0.0.1:54421
-    setkv "$CI/.env" API_EXTERNAL_URL http://127.0.0.1:54421/auth/v1
-    setkv "$CI/.env" SITE_URL http://127.0.0.1:5173
-    setkv "$CI/.env" ADDITIONAL_REDIRECT_URLS "http://127.0.0.1:5173/admin,http://localhost:5173/admin,http://127.0.0.1:5173/admin/set-password,http://localhost:5173/admin/set-password,http://127.0.0.1:5183/admin/set-password"
-    setkv "$CI/.env" API_GW_HTTP_PORT 54421; setkv "$CI/.env" STUDIO_HOST_PORT 54423; setkv "$CI/.env" MAILPIT_UI_PORT 54424
-    # Empty SMTP credentials: GoTrue refuses to send SMTP AUTH over an unencrypted connection, and the test sink has no TLS.
-    setkv "$CI/.env" SMTP_HOST mailpit; setkv "$CI/.env" SMTP_PORT 1025
-    setkv "$CI/.env" SMTP_USER ""; setkv "$CI/.env" SMTP_PASS ""
-    setkv "$CI/.env" RATE_LIMIT_EMAIL_SENT 1000
-    setkv "$CI/.env" DB_MEMORY_LIMIT 1536m; setkv "$CI/.env" FUNCTIONS_MEMORY_LIMIT 768m
-    chmod 600 "$CI/.env"
-  fi
+  # No .env handling here on purpose: the CI .env is provisioned by the operator and only verified (check_ci_env).
+  # SMTP_USER/SMTP_PASS must stay empty there: GoTrue refuses SMTP AUTH over an unencrypted connection and the sink has no TLS.
   cat > "$CI/functions.env" <<EOF
 # CI stack: a placeholder token that is NOT valid in Telegram (same value as scripts/supabase-start.ts), never a real bot.
 TELEGRAM_BOT_TOKEN=123456789:LOCAL_TEST_TOKEN_NOT_A_SECRET
@@ -142,6 +163,7 @@ case "${1:-}" in
     log "CI stack is up: API http://127.0.0.1:54421, mail UI http://127.0.0.1:54424"
     ;;
   test)
+    guard; check_ci_env   # the keys exported below must be the CI ones
     cd "$SRC"
     export SUPABASE_URL=http://127.0.0.1:54421
     export SUPABASE_ANON_KEY=$(grep '^ANON_KEY=' "$CI/.env" | cut -d= -f2-)

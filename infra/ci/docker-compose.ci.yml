@@ -5,6 +5,16 @@
 # Container names of db / functions follow the Supabase CLI convention (supabase_db_<project_id>,
 # supabase_edge_runtime_<project_id>), because the test helpers derive them from supabase/config.toml
 # (scripts/lib/local-stack.ts). Every other container gets a vpslocalappshablon-ci- prefix.
+#
+# RESOURCE BUDGET of the CI stack (the 8 services `ci-stack.sh up` starts), on the shared 4 vCPU / 7.9 GB host. These caps apply
+# to the CI project only (this file is merged only with `-p vpslocalappshablon-ci`); the live containers are not affected.
+#   CPU ceilings (`cpus` = CFS quota, a hard ceiling, so their sum bounds the stack):
+#     db 0.65 + functions 0.45 + storage 0.10 + rest 0.10 + auth 0.10 + api-gw 0.10 + meta 0.05 + mailpit 0.05 = 1.60 vCPU
+#     The test runner (vitest + supabase CLI, NOT in Docker) gets the remaining 0.40 vCPU: the operator starts it as
+#     `systemd-run --scope -p CPUQuota=40% ... ci-stack.sh test`. Total CI budget = 2.0 vCPU; the live stack keeps >= 2 vCPU.
+#   RAM ceilings (`mem_limit`): db 1g + functions 768m + storage 512m + auth 384m + rest 384m + meta 256m + api-gw 256m
+#     + mailpit 128m = 3712 MiB. `memswap_limit` equals `mem_limit`: a CI container cannot push into the host's 512 MB swap.
+#   studio and caddy are NOT started by `ci-stack.sh up`; they only carry small caps in case someone starts them by hand.
 services:
   db:
     container_name: supabase_db_vpslocalappshablon
@@ -12,24 +22,48 @@ services:
     # be published on the loopback, like the Supabase CLI does. CI stack ONLY, 127.0.0.1 only; the live database never has a port.
     ports:
       - "127.0.0.1:54422:5432"
+    # Fixed here (wins over DB_MEMORY_LIMIT of the base file), so the cap does not depend on the CI .env.
+    cpus: 0.65
+    mem_limit: 1g
+    memswap_limit: 1g
   auth:
     container_name: vpslocalappshablon-ci-auth
+    cpus: 0.10
+    memswap_limit: 384m
   rest:
     container_name: vpslocalappshablon-ci-rest
+    cpus: 0.10
+    memswap_limit: 384m
   storage:
     container_name: vpslocalappshablon-ci-storage
+    cpus: 0.10
+    memswap_limit: 512m
   meta:
     container_name: vpslocalappshablon-ci-meta
+    cpus: 0.05
+    memswap_limit: 256m
   studio:
     container_name: vpslocalappshablon-ci-studio
+    cpus: 0.20
+    memswap_limit: 768m
   api-gw:
     container_name: vpslocalappshablon-ci-envoy
+    cpus: 0.10
+    memswap_limit: 256m
   caddy:
     container_name: vpslocalappshablon-ci-caddy
+    cpus: 0.05
+    memswap_limit: 128m
   mailpit:
     container_name: vpslocalappshablon-ci-mailpit
+    cpus: 0.05
+    memswap_limit: 128m
   functions:
     container_name: supabase_edge_runtime_vpslocalappshablon
+    # Fixed here (the base file reads FUNCTIONS_MEMORY_LIMIT); equals the value the CI .env has used so far.
+    cpus: 0.45
+    mem_limit: 768m
+    memswap_limit: 768m
     # Reaches the mock Telegram Bot API that runs on the host (172.30.0.1:54390), never the real Telegram.
     networks:
       - default
