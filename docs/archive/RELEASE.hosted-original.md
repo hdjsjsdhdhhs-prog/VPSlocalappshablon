@@ -1,3 +1,9 @@
+> **АРХИВ. НЕ ИСПОЛЬЗУЕТСЯ. НЕ ВЫПОЛНЯТЬ КОМАНДЫ ИЗ ЭТОГО ДОКУМЕНТА.**
+> Документ относится к hosted-оригиналу (Supabase Cloud, Cloudflare Pages, GitHub Actions release). В этой VPS-платформе
+> hosted-инфраструктуры нет, а команды из него (`supabase link`, `db push`, `functions deploy`, `wrangler`, release workflow)
+> могли бы затронуть коммерческий оригинал. Актуальная эксплуатация — [infra/README.md](../../infra/README.md) и `CLAUDE.md`.
+> Production-идентификаторы в тексте заменены на `<...REDACTED>`.
+
 # Production release (архитектура C)
 
 > **В этом репозитории (независимая VPS-копия) описанный ниже pipeline удалён.** Файлов
@@ -201,7 +207,7 @@ SHA»).
   БД, все шесть функций из нового SHA). До этого смешанное состояние функций сохраняется, frontend не обновлён;
 - если смешанное состояние недопустимо до исправления — владелец вручную, **вне pipeline**, своими учётными
   данными деплоит прежнюю версию затронутых функций из checkout предыдущего релизного коммита
-  (`supabase functions deploy <name> --project-ref xcbugcjmddtubytpvffa`). Новый запуск pipeline старый коммит не
+  (`supabase functions deploy <name> --project-ref <ORIGINAL-PRODUCTION-REF-REDACTED>`). Новый запуск pipeline старый коммит не
   выпустит (только текущий HEAD `main`). Повтор прежнего релизного запуска выпустил бы его SHA целиком (все
   функции и frontend), а не отдельную функцию, поэтому для точечного отката он не подходит (см. «Повтор
   существующего запуска и исторический SHA»). Действие и версии записываются в журнал релиза.
@@ -305,8 +311,8 @@ pipeline не узнаёт.
    Fallback на старые имена нет: пока этих значений нет, job `frontend` падает до деплоя.
 3. Variables уровня репозитория остаются: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (публичные; их читают CI-сборка
    и smoke-jobs без environment). **Проект Supabase зафиксирован в коде**: `PRODUCTION_SUPABASE_PROJECT_REF`
-   (`scripts/lib/release.ts`, сейчас `xcbugcjmddtubytpvffa`). `vars.SUPABASE_PROJECT_REF` обязан совпадать с ним
-   (проверяется до `supabase link`), а `VITE_SUPABASE_URL` — быть ровно `https://xcbugcjmddtubytpvffa.supabase.co`
+   (`scripts/lib/release.ts`, сейчас `<ORIGINAL-PRODUCTION-REF-REDACTED>`). `vars.SUPABASE_PROJECT_REF` обязан совпадать с ним
+   (проверяется до `supabase link`), а `VITE_SUPABASE_URL` — быть ровно `https://<ORIGINAL-PRODUCTION-REF-REDACTED>.supabase.co`
    (без порта, пути, query, userinfo; допускается только завершающий `/`). URL проверяется в job `frontend` до
    `pnpm build` (в контексте `production-frontend`) и в `smoke-api` / `smoke-web` до первого запроса. Несовпадение,
    пустое или некорректное значение останавливает релиз; значения в ошибках не печатаются. Смена проекта — только

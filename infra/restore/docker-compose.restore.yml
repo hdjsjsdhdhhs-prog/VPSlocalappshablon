@@ -1,0 +1,24 @@
+# Override for the RESTORE REHEARSAL stack (compose project `vpslocalappshablon-restoretest`,
+# directory /opt/vpslocalappshablon/restore-test/stack). It is built from a backup and must never share a container name,
+# volume, network, port or data directory with the live stack or the CI stack. No public ports, no Caddy, no Studio.
+services:
+  db:
+    container_name: vpslocalappshablon-rt-db
+  auth:
+    container_name: vpslocalappshablon-rt-auth
+  rest:
+    container_name: vpslocalappshablon-rt-rest
+  storage:
+    container_name: vpslocalappshablon-rt-storage
+  functions:
+    container_name: vpslocalappshablon-rt-functions
+  api-gw:
+    container_name: vpslocalappshablon-rt-envoy
+  meta:
+    container_name: vpslocalappshablon-rt-meta
+  studio:
+    container_name: vpslocalappshablon-rt-studio
+  caddy:
+    container_name: vpslocalappshablon-rt-caddy
+  mailpit:
+    container_name: vpslocalappshablon-rt-mailpit

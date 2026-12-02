@@ -129,7 +129,7 @@ function isPrivateHost(host: string): boolean {
 }
 
 /**
- * Public origin of the storefront deployment (server env PUBLIC_APP_URL, e.g. https://miniappdemo.pages.dev).
+ * Public origin of the storefront deployment (server env PUBLIC_APP_URL, e.g. https://shop.example.com).
  * https only, a public host, no path / query / credentials. null when missing or unsafe.
  */
 export function normalizePublicAppUrl(raw: string | null | undefined): string | null {

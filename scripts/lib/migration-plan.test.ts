@@ -1,66 +1,26 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   APPLIED_BASELINE_MIGRATION_FILES,
   assertLocalMigrationFiles,
   assertManifestValid,
-  assertReleaseApplied,
-  decideProductionMigrationPlan,
   MIGRATION_STAGES,
-  parseDryRun,
-  parseMigrationList,
+  planVpsMigrations,
   REVIEWED_MIGRATION_FILES,
   REVIEWED_MIGRATIONS,
 } from './migration-plan';
 
-// Fixtures follow the real JSON of Supabase CLI 2.120.0 (`--agent no --output-format json`).
 const v = (file: string) => file.slice(0, 14);
-const BASE = APPLIED_BASELINE_MIGRATION_FILES.map(v);
 const A_FILES = [...MIGRATION_STAGES[0].files];
 const B_FILES = [...MIGRATION_STAGES[1].files];
 const C_FILES = [...MIGRATION_STAGES[2].files];
 const D_FILES = [...MIGRATION_STAGES[3].files];
-const A = A_FILES.map(v);
-const B = B_FILES.map(v);
-const C = C_FILES.map(v);
-const D = D_FILES.map(v);
-const ALL = [...REVIEWED_MIGRATIONS];
 // After every reviewed version (an unknown migration added later).
 const EXTRA = '20261120090000';
-const FILES: Record<string, string> = Object.fromEntries(REVIEWED_MIGRATION_FILES.map((f) => [v(f), f]));
-
-type Row = [local: string, remote: string];
-const applied = (x: string): Row => [x, x];
-const pending = (x: string): Row => [x, ''];
-const list = (rows: Row[]) =>
-  JSON.stringify({ migrations: rows.map(([local, remote]) => ({ local, remote, time: '2026-11-02 09:00:00' })), message: 'Migrations listed' });
-const dryRunFiles = (files: string[]) =>
-  JSON.stringify({
-    upToDate: files.length === 0,
-    dryRun: true,
-    migrations: files,
-    seeds: [],
-    roles: [],
-    message: files.length === 0 ? 'Remote database is up to date.' : 'Finished supabase db push.',
-  });
-const dryRun = (versions: string[]) => dryRunFiles(versions.map((x) => FILES[x] ?? `${x}_x.sql`));
-/** Full history where exactly the versions in `done` are applied. */
-const history = (done: readonly string[]) => list(ALL.map((x) => (done.includes(x) ? applied(x) : pending(x))));
-
-// Migration plan fixture: reviewed baseline followed by ordered hardening stages.
-const production = history(BASE);
-const afterA = history([...BASE, ...A]);
-const afterB = history([...BASE, ...A, ...B]);
-const afterC = history([...BASE, ...A, ...B, ...C]);
-const allApplied = history(ALL);
-
-const apply = (stages: string[], files: string[]) => ({ mode: 'apply', stages, files });
 
 describe('reviewed manifest', () => {
-  it('is exactly the reviewed baseline followed by the ordered release stages, by explicit file name', () => {
+  it('is exactly the reviewed baseline followed by the ordered stages, by explicit file name', () => {
     expect(APPLIED_BASELINE_MIGRATION_FILES).toEqual([
       '20261014090000_core_schema.sql',
       '20261014090100_access_control.sql',
@@ -122,319 +82,50 @@ describe('reviewed manifest', () => {
   });
 });
 
-describe('production migration gate: accepted states', () => {
-  it('baseline fixture, 3A, 3B, 4A and 4B wholly pending → apply 3A,3B,4A,4B; dry-run must be all 11 files in order', () => {
-    expect(decideProductionMigrationPlan(production, dryRunFiles([...A_FILES, ...B_FILES, ...C_FILES, ...D_FILES]))).toEqual(
-      apply(['3A', '3B', '4A', '4B'], [...A_FILES, ...B_FILES, ...C_FILES, ...D_FILES]),
-    );
-    expect(() => assertReleaseApplied(production)).toThrow(new RegExp(`still pending: ${[...A, ...B, ...C, ...D].join(', ')}$`));
+describe('planVpsMigrations: new empty VPS database (bootstrap)', () => {
+  it('an empty ledger on an empty public schema bootstraps the whole reviewed set, in order', () => {
+    const plan = planVpsMigrations({ appliedVersions: [], publicSchemaEmpty: true });
+    expect(plan).toEqual({ mode: 'bootstrap', files: [...REVIEWED_MIGRATION_FILES] });
+    expect(plan.files).toHaveLength(22);
   });
 
-  it('baseline fixture: the gate never accepts a plan for one stage alone, because db push would apply all 11', () => {
-    expect(() => decideProductionMigrationPlan(production, dryRun(A))).toThrow(/differs from expected stages 3A, 3B, 4A, 4B/);
-    expect(() => decideProductionMigrationPlan(production, dryRun(B))).toThrow(/differs from expected stages 3A, 3B, 4A, 4B/);
-    expect(() => decideProductionMigrationPlan(production, dryRun([...A, ...B]))).toThrow(/differs from expected stages 3A, 3B, 4A, 4B/);
-    // The plan of the release before 4B (3A + 3B + 4A) is not enough any more.
-    expect(() => decideProductionMigrationPlan(production, dryRun([...A, ...B, ...C]))).toThrow(/differs from expected stages 3A, 3B, 4A, 4B/);
-  });
-
-  it('3A wholly applied, 3B, 4A and 4B wholly pending → apply 3B,4A,4B; verify-applied still fails', () => {
-    expect(decideProductionMigrationPlan(afterA, dryRunFiles([...B_FILES, ...C_FILES, ...D_FILES]))).toEqual(
-      apply(['3B', '4A', '4B'], [...B_FILES, ...C_FILES, ...D_FILES]),
-    );
-    expect(() => decideProductionMigrationPlan(afterA, dryRun(B))).toThrow(/differs from expected stages 3B, 4A, 4B/);
-    expect(() => decideProductionMigrationPlan(afterA, dryRun([...A, ...B, ...C, ...D]))).toThrow(/differs from expected stages 3B, 4A, 4B/);
-    expect(() => decideProductionMigrationPlan(afterA, dryRun([]))).toThrow(/dry-run plan none/);
-    expect(() => assertReleaseApplied(afterA)).toThrow(new RegExp(`still pending: ${[...B, ...C, ...D].join(', ')}$`));
-  });
-
-  it('3A and 3B wholly applied, 4A and 4B pending → apply 4A,4B; verify-applied still fails', () => {
-    expect(decideProductionMigrationPlan(afterB, dryRunFiles([...C_FILES, ...D_FILES]))).toEqual(apply(['4A', '4B'], [...C_FILES, ...D_FILES]));
-    expect(() => decideProductionMigrationPlan(afterB, dryRun(C))).toThrow(/differs from expected stages 4A, 4B/);
-    expect(() => decideProductionMigrationPlan(afterB, dryRun([...B, ...C, ...D]))).toThrow(/differs from expected stages 4A, 4B/);
-    expect(() => decideProductionMigrationPlan(afterB, dryRun([]))).toThrow(/dry-run plan none/);
-    expect(() => assertReleaseApplied(afterB)).toThrow(new RegExp(`still pending: ${[...C, ...D].join(', ')}$`));
-  });
-
-  it('3A, 3B and 4A wholly applied (production after the bot-connection release), 4B pending → apply 4B only', () => {
-    expect(decideProductionMigrationPlan(afterC, dryRunFiles(D_FILES))).toEqual(apply(['4B'], D_FILES));
-    expect(() => decideProductionMigrationPlan(afterC, dryRun([...C, ...D]))).toThrow(/differs from expected stages 4B/);
-    expect(() => decideProductionMigrationPlan(afterC, dryRun([]))).toThrow(/dry-run plan none/);
-    expect(() => assertReleaseApplied(afterC)).toThrow(new RegExp(`still pending: ${D.join(', ')}$`));
-  });
-
-  it('every stage wholly applied → skip, and verify-applied confirms', () => {
-    expect(decideProductionMigrationPlan(allApplied, dryRun([]))).toEqual({ mode: 'skip', stages: [], files: [] });
-    expect(() => assertReleaseApplied(allApplied)).not.toThrow();
-    expect(() => decideProductionMigrationPlan(allApplied, dryRun([B[3]!]))).toThrow(/history shows everything applied but dry-run plans/);
-    expect(() => decideProductionMigrationPlan(allApplied, dryRun(C))).toThrow(/history shows everything applied but dry-run plans/);
-    expect(() => decideProductionMigrationPlan(allApplied, dryRun(D))).toThrow(/history shows everything applied but dry-run plans/);
-  });
-
-  it('exhaustive: over every subset of the 11 stage migrations only the five whole-stage states are accepted', () => {
-    const stageVersions = [...A, ...B, ...C, ...D];
-    const accepted: string[] = [];
-    for (let mask = 0; mask < 1 << stageVersions.length; mask++) {
-      const done = stageVersions.filter((_, i) => mask & (1 << i));
-      const rest = stageVersions.filter((x) => !done.includes(x));
-      let decision: string;
-      try {
-        decision = decideProductionMigrationPlan(history([...BASE, ...done]), dryRun(rest)).mode;
-      } catch {
-        decision = 'rejected';
-      }
-      if (decision !== 'rejected') accepted.push(`${done.length}:${decision}`);
-      let verified = true;
-      try {
-        assertReleaseApplied(history([...BASE, ...done]));
-      } catch {
-        verified = false;
-      }
-      expect(verified, `mask ${mask}`).toBe(done.length === stageVersions.length);
-    }
-    expect(accepted).toEqual(['0:apply', '5:apply', '9:apply', '10:apply', '11:skip']);
+  it('an empty ledger but objects in public is NOT a new database: stop (never guess the state)', () => {
+    expect(() => planVpsMigrations({ appliedVersions: [], publicSchemaEmpty: false })).toThrow(/not a new empty database/);
   });
 });
 
-describe('production migration gate: rejected states', () => {
-  it('partially applied 3A is rejected by plan and verify-applied', () => {
-    for (let k = 1; k < A.length; k++) {
-      const state = history([...BASE, ...A.slice(0, k)]);
-      expect(() => decideProductionMigrationPlan(state, dryRun([...A.slice(k), ...B])), `k=${k}`).toThrow(/partially applied stage 3A/);
-      expect(() => assertReleaseApplied(state), `k=${k}`).toThrow(/partially applied stage 3A/);
+describe('planVpsMigrations: ledger of an existing VPS database', () => {
+  it('everything applied: skip', () => {
+    expect(planVpsMigrations({ appliedVersions: REVIEWED_MIGRATIONS, publicSchemaEmpty: false })).toEqual({ mode: 'skip', files: [] });
+  });
+
+  it('every prefix of the manifest applies exactly the rest, in order (also after an interrupted run)', () => {
+    for (let n = 1; n < REVIEWED_MIGRATIONS.length; n++) {
+      const plan = planVpsMigrations({ appliedVersions: REVIEWED_MIGRATIONS.slice(0, n), publicSchemaEmpty: false });
+      expect(plan, `${n} applied`).toEqual({ mode: 'apply', files: REVIEWED_MIGRATION_FILES.slice(n) });
     }
   });
 
-  it('partially applied 3B is rejected by plan and verify-applied', () => {
-    for (let k = 1; k < B.length; k++) {
-      const state = history([...BASE, ...A, ...B.slice(0, k)]);
-      expect(() => decideProductionMigrationPlan(state, dryRun(B.slice(k))), `k=${k}`).toThrow(/partially applied stage 3B/);
-      expect(() => assertReleaseApplied(state), `k=${k}`).toThrow(/partially applied stage 3B/);
+  it('the order the database returned the ledger in does not matter', () => {
+    const shuffled = [...REVIEWED_MIGRATIONS.slice(0, 5)].reverse();
+    expect(planVpsMigrations({ appliedVersions: shuffled, publicSchemaEmpty: false }).files).toEqual(REVIEWED_MIGRATION_FILES.slice(5));
+  });
+
+  it('refuses a history with a gap (a later migration applied, an earlier one missing)', () => {
+    const gap = REVIEWED_MIGRATIONS.filter((x) => x !== v(A_FILES[0]!));
+    expect(() => planVpsMigrations({ appliedVersions: gap, publicSchemaEmpty: false })).toThrow(new RegExp(`${v(A_FILES[0]!)} is missing before it`));
+    expect(() => planVpsMigrations({ appliedVersions: [REVIEWED_MIGRATIONS[1]!], publicSchemaEmpty: false })).toThrow(/is missing before it/);
+  });
+
+  it('refuses an unknown migration (the database is not the one this repository describes)', () => {
+    expect(() => planVpsMigrations({ appliedVersions: [...REVIEWED_MIGRATIONS, EXTRA], publicSchemaEmpty: false })).toThrow(/unknown migration/);
+    expect(() => planVpsMigrations({ appliedVersions: ['20200101000000'], publicSchemaEmpty: false })).toThrow(/unknown migration/);
+  });
+
+  it('refuses duplicates and malformed versions', () => {
+    expect(() => planVpsMigrations({ appliedVersions: [REVIEWED_MIGRATIONS[0]!, REVIEWED_MIGRATIONS[0]!], publicSchemaEmpty: false })).toThrow(/twice/);
+    for (const bad of ['', '2026', 'abc', '20261014090000.sql', '2026101409000x']) {
+      expect(() => planVpsMigrations({ appliedVersions: [bad], publicSchemaEmpty: false }), bad).toThrow(/invalid version/);
     }
-    // 3A partial together with 3B partial: still a partial 3A first.
-    expect(() => decideProductionMigrationPlan(history([...BASE, A[0]!, B[0]!]), dryRun([]))).toThrow(/partially applied stage 3A/);
-  });
-
-  it('3B applied before 3A is rejected', () => {
-    const state = history([...BASE, ...B]);
-    expect(() => decideProductionMigrationPlan(state, dryRun(A))).toThrow(/stage 3B is applied but the earlier stage 3A is not \(out of order\)/);
-    expect(() => assertReleaseApplied(state)).toThrow(/out of order/);
-  });
-
-  it('4A applied before 3B (or before 3A) is rejected', () => {
-    const skipB = history([...BASE, ...A, ...C]);
-    expect(() => decideProductionMigrationPlan(skipB, dryRun(B))).toThrow(/stage 4A is applied but the earlier stage 3B is not \(out of order\)/);
-    expect(() => assertReleaseApplied(skipB)).toThrow(/out of order/);
-    const onlyC = history([...BASE, ...C]);
-    expect(() => decideProductionMigrationPlan(onlyC, dryRun([...A, ...B]))).toThrow(/stage 4A is applied but the earlier stage 3A, 3B is not \(out of order\)/);
-  });
-
-  it('4B applied before 4A (or before any earlier stage) is rejected', () => {
-    const skipC = history([...BASE, ...A, ...B, ...D]);
-    expect(() => decideProductionMigrationPlan(skipC, dryRun(C))).toThrow(/stage 4B is applied but the earlier stage 4A is not \(out of order\)/);
-    expect(() => assertReleaseApplied(skipC)).toThrow(/out of order/);
-    const onlyD = history([...BASE, ...D]);
-    expect(() => decideProductionMigrationPlan(onlyD, dryRun([...A, ...B, ...C]))).toThrow(/stage 4B is applied but the earlier stage 3A, 3B, 4A is not \(out of order\)/);
-  });
-
-  it('a gap inside a stage (a middle migration pending, its neighbours applied) is rejected', () => {
-    const gapA = history([...BASE, ...A.filter((_, i) => i !== 2)]);
-    expect(() => decideProductionMigrationPlan(gapA, dryRun([A[2]!, ...B]))).toThrow(/partially applied stage 3A/);
-    const gapB = history([...BASE, ...A, ...B.filter((_, i) => i !== 1)]);
-    expect(() => decideProductionMigrationPlan(gapB, dryRun([B[1]!]))).toThrow(/partially applied stage 3B/);
-    expect(() => assertReleaseApplied(gapB)).toThrow(/partially applied stage 3B/);
-  });
-
-  it('a migration missing from a stage (no local row in the history) is rejected', () => {
-    for (const x of [...A, ...B, ...C, ...D]) {
-      const rows = ALL.filter((y) => y !== x).map((y) => (BASE.includes(y) ? applied(y) : pending(y)));
-      const plan = [...A, ...B, ...C, ...D].filter((y) => y !== x);
-      expect(() => decideProductionMigrationPlan(list(rows), dryRun(plan)), x).toThrow(new RegExp(`reviewed migration ${x} is missing locally`));
-    }
-    for (const x of BASE) {
-      const rows = ALL.filter((y) => y !== x).map((y) => (BASE.includes(y) ? applied(y) : pending(y)));
-      expect(() => decideProductionMigrationPlan(list(rows), dryRun([...A, ...B])), x).toThrow(/is missing locally/);
-    }
-  });
-
-  it('the baseline (incl. 20261026090000 / 20261026100000) must already be applied', () => {
-    for (const x of ['20261026090000', '20261026100000', BASE[0]!]) {
-      const state = history(BASE.filter((y) => y !== x));
-      expect(() => decideProductionMigrationPlan(state, dryRun([x, ...A, ...B])), x).toThrow(new RegExp(`baseline migration ${x} is not applied`));
-      expect(() => assertReleaseApplied(state), x).toThrow(/baseline/);
-    }
-    const old = history(BASE.slice(0, 9)); // state before the 2026-10-26 release
-    expect(() => decideProductionMigrationPlan(old, dryRun(ALL.slice(9)))).toThrow(/baseline migration 20261026090000 is not applied/);
-    expect(() => decideProductionMigrationPlan(history([]), dryRun(ALL))).toThrow(/baseline/);
-  });
-
-  it('unknown migrations are rejected wherever they appear', () => {
-    const extraPending = list([...BASE.map(applied), ...A.map(pending), ...B.map(pending), ...C.map(pending), ...D.map(pending), pending(EXTRA)]);
-    expect(() => decideProductionMigrationPlan(extraPending, dryRun([...A, ...B, ...C, ...D, EXTRA]))).toThrow(new RegExp(`${EXTRA} is not in the reviewed manifest`));
-    const extraApplied = list([...ALL.map(applied), applied(EXTRA)]);
-    expect(() => decideProductionMigrationPlan(extraApplied, dryRun([]))).toThrow(/unknown migration/);
-    expect(() => assertReleaseApplied(extraApplied)).toThrow(/unknown migration/);
-    const inside = list([...BASE.map(applied), ...A.map(pending), pending('20261101200000'), ...B.map(pending), ...C.map(pending), ...D.map(pending)]);
-    expect(() => decideProductionMigrationPlan(inside, dryRun([...A, '20261101200000', ...B, ...C, ...D]))).toThrow(/20261101200000 is not in the reviewed manifest/);
-    // Unknown file only in the dry-run (history is fine).
-    expect(() => decideProductionMigrationPlan(production, dryRun([...A, ...B, ...C, ...D, EXTRA]))).toThrow(/dry-run plan/);
-    expect(() => decideProductionMigrationPlan(afterA, dryRun([...B, ...C, ...D, EXTRA]))).toThrow(/dry-run plan/);
-    expect(() => decideProductionMigrationPlan(afterB, dryRun([...C, ...D, EXTRA]))).toThrow(/dry-run plan/);
-    expect(() => decideProductionMigrationPlan(afterC, dryRun([...D, EXTRA]))).toThrow(/dry-run plan/);
-  });
-
-  it('a dry-run with the right versions but a different file name is rejected', () => {
-    const expected = [...A_FILES, ...B_FILES, ...C_FILES, ...D_FILES];
-    for (const [i, f] of expected.entries()) {
-      const files = expected.map((x, j) => (j === i ? `${v(f)}_evil.sql` : x));
-      expect(() => decideProductionMigrationPlan(production, dryRunFiles(files)), f).toThrow(/dry-run file names/);
-    }
-    const renamedB = B_FILES.map((x, j) => (j === 0 ? `${v(x)}_platform_admin_MFA.sql` : x));
-    expect(() => decideProductionMigrationPlan(afterA, dryRunFiles([...renamedB, ...C_FILES, ...D_FILES]))).toThrow(/dry-run file names/);
-    expect(() => decideProductionMigrationPlan(afterB, dryRunFiles([`${C[0]}_telegram_bot_connection_v2.sql`, ...D_FILES]))).toThrow(/dry-run file names/);
-    expect(() => decideProductionMigrationPlan(afterC, dryRunFiles([`${D[0]}_stage_4b.sql`]))).toThrow(/dry-run file names/);
-  });
-
-  it('a dry-run that differs from the pending stages is rejected', () => {
-    const eleven = [...A, ...B, ...C, ...D];
-    const swapped = [eleven[1]!, eleven[0]!, ...eleven.slice(2)];
-    for (const plan of [[eleven[0]!], [...eleven].reverse(), swapped, eleven.filter((_, i) => i !== 6), [...BASE.slice(-1), ...eleven], [...A, ...B], [...A, ...B, ...C], []]) {
-      expect(() => decideProductionMigrationPlan(production, dryRun(plan)), plan.join(',')).toThrow(/dry-run plan/);
-    }
-    expect(() => decideProductionMigrationPlan(afterA, dryRun(B.slice(0, 3)))).toThrow(/dry-run plan/);
-  });
-
-  it('an empty dry-run is never enough on its own', () => {
-    expect(() => decideProductionMigrationPlan(production, dryRun([]))).toThrow(/dry-run plan none/);
-    expect(() => decideProductionMigrationPlan('', dryRun([]))).toThrow(/not JSON/);
-    expect(() => decideProductionMigrationPlan(JSON.stringify({ migrations: [] }), dryRun([]))).toThrow(/empty/);
-  });
-
-  it('inconsistent remote history is rejected', () => {
-    const remoteOnly = list([...BASE.map(applied), ['', '20261029095000'], ...A.map(pending), ...B.map(pending)]);
-    expect(() => decideProductionMigrationPlan(remoteOnly, dryRun([...A, ...B]))).toThrow(/not in supabase\/migrations/);
-    const mismatch = list([...BASE.map(applied), [A[0]!, '20261030090001'], ...A.slice(1).map(pending), ...B.map(pending)]);
-    expect(() => decideProductionMigrationPlan(mismatch, dryRun([...A.slice(1), ...B]))).toThrow(/mismatch/);
-    const duplicate = list([...BASE.map(applied), pending(A[0]!), ...A.map(pending), ...B.map(pending)]);
-    expect(() => decideProductionMigrationPlan(duplicate, dryRun([...A, ...B]))).toThrow(/twice/);
-    const unsorted = list([...BASE.map(applied), ...B.map(pending), ...A.map(pending)]);
-    expect(() => decideProductionMigrationPlan(unsorted, dryRun([...A, ...B]))).toThrow(/not in version order/);
-    expect(() => assertReleaseApplied(list([...ALL.map(applied), ['', '20261104000000']]))).toThrow(/not in supabase\/migrations/);
-  });
-
-  it('CLI errors and unverifiable output stop the gate', () => {
-    const cliError = JSON.stringify({ _tag: 'Error', error: { code: 'DbPushMissingLocalError', message: 'Remote migration versions not found in local migrations directory.' } });
-    expect(() => decideProductionMigrationPlan(production, cliError)).toThrow(/DbPushMissingLocalError/);
-    expect(() => decideProductionMigrationPlan(cliError, dryRun([...A, ...B]))).toThrow(/reported an error/);
-    expect(() => assertReleaseApplied(cliError)).toThrow(/reported an error/);
-    expect(() => decideProductionMigrationPlan('Connecting to remote database...', dryRun([...A, ...B]))).toThrow(/not JSON/);
-    expect(() => decideProductionMigrationPlan(production, 'Would push these migrations:\n • 20261030090000_a.sql')).toThrow(/not JSON/);
-  });
-});
-
-describe('strict CLI JSON parsing', () => {
-  it('parses the real CLI shapes', () => {
-    expect(parseMigrationList(list([applied(BASE[0]!), pending(A[0]!), ['', '20261029095000']]))).toEqual([
-      { local: BASE[0], remote: BASE[0] },
-      { local: A[0], remote: '' },
-      { local: '', remote: '20261029095000' },
-    ]);
-    expect(parseDryRun(dryRun([...A, ...B]))).toEqual({ upToDate: false, versions: [...A, ...B], files: [...A_FILES, ...B_FILES] });
-    expect(parseDryRun(dryRun([]))).toEqual({ upToDate: true, versions: [], files: [] });
-  });
-
-  it('rejects malformed rows, versions and plans', () => {
-    expect(() => parseMigrationList(JSON.stringify({ migrations: [{ local: 20261014090000, remote: '' }] }))).toThrow(/malformed/);
-    expect(() => parseMigrationList(JSON.stringify({ migrations: [{ local: '2026', remote: '' }] }))).toThrow(/invalid version/);
-    expect(() => parseMigrationList(JSON.stringify({ migrations: [{ local: '', remote: '' }] }))).toThrow(/empty/);
-    expect(() => parseMigrationList('[]')).toThrow(/not a JSON object/);
-    expect(() => parseDryRun(JSON.stringify({ upToDate: false, dryRun: false, migrations: [A_FILES[0]] }))).toThrow(/not marked as a dry run/);
-    expect(() => parseDryRun(JSON.stringify({ upToDate: 'yes', dryRun: true, migrations: [] }))).toThrow(/upToDate/);
-    expect(() => parseDryRun(JSON.stringify({ upToDate: false, dryRun: true, migrations: ['../evil.sql'] }))).toThrow(/unrecognised/);
-    expect(() => parseDryRun(JSON.stringify({ upToDate: true, dryRun: true, migrations: [A_FILES[0]] }))).toThrow(/both up to date/);
-    expect(() => parseDryRun(JSON.stringify({ upToDate: false, dryRun: true, migrations: [] }))).toThrow(/plans nothing/);
-  });
-});
-
-describe('check-production-migration-plan.ts (as run by supabase-deploy.yml)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'migration-gate-'));
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-  let n = 0;
-  const file = (content: string) => {
-    const path = join(dir, `${n++}.json`);
-    writeFileSync(path, content);
-    return path;
-  };
-  const run = (...args: string[]) => {
-    const out = join(dir, `out-${n++}.txt`);
-    writeFileSync(out, '');
-    const r = spawnSync(process.execPath, [join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/check-production-migration-plan.ts', ...args], {
-      cwd: process.cwd(),
-      encoding: 'utf8',
-      env: { ...process.env, GITHUB_OUTPUT: out },
-    });
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr, output: readFileSync(out, 'utf8') };
-  };
-
-  // Every CLI run starts a process, so this test keeps as many runs as before stage 4B; the fifth accepted state
-  // ("3A + 3B applied" → apply 4A,4B) has its own test right below.
-  it('plan: apply 3A,3B,4A,4B on the baseline fixture, 3B,4A,4B after 3A, 4B after 4A, skip when all applied', () => {
-    const now = run('plan', file(production), file(dryRun([...A, ...B, ...C, ...D])));
-    expect(now.status, now.stderr).toBe(0);
-    expect(now.output).toBe('mode=apply\nstages=3A,3B,4A,4B\n');
-    expect(now.stdout).toContain('apply whole stage(s) 3A,3B,4A,4B — exactly 11 file(s)');
-
-    const next = run('plan', file(afterA), file(dryRun([...B, ...C, ...D])));
-    expect(next.status, next.stderr).toBe(0);
-    expect(next.output).toBe('mode=apply\nstages=3B,4A,4B\n');
-
-    const last = run('plan', file(afterC), file(dryRun(D)));
-    expect(last.status, last.stderr).toBe(0);
-    expect(last.output).toBe('mode=apply\nstages=4B\n');
-    expect(last.stdout).toContain('apply whole stage(s) 4B — exactly 1 file(s): 20261113090000_stage_4b_admin_discounts_broadcasts.sql');
-
-    const skip = run('plan', file(allApplied), file(dryRun([])));
-    expect(skip.status, skip.stderr).toBe(0);
-    expect(skip.output).toBe('mode=skip\nstages=\n');
-  });
-
-  it('3A and 3B applied, 4A and 4B pending: plan applies 4A,4B and verify-applied fails', () => {
-    const plan = run('plan', file(afterB), file(dryRun([...C, ...D])));
-    expect(plan.status, plan.stderr).toBe(0);
-    expect(plan.output).toBe('mode=apply\nstages=4A,4B\n');
-    expect(plan.stdout).toContain('apply whole stage(s) 4A,4B — exactly 2 file(s)');
-    expect(run('verify-applied', file(afterB)).status).toBe(1);
-  });
-
-  it('plan: a rejected state exits non-zero and writes no mode', () => {
-    const r = run('plan', file(history([...BASE, A[0]!])), file(dryRun([...A.slice(1), ...B, ...C, ...D])));
-    expect(r.status).toBe(1);
-    expect(r.output).toBe('');
-    expect(r.stderr).toMatch(/partially applied stage 3A[\s\S]*Deployment stopped before any database change/);
-  });
-
-  it('plan --expect-stages: the re-check before db push must see exactly the planned stages', () => {
-    const ok = run('plan', file(production), file(dryRun([...A, ...B, ...C, ...D])), '--expect-stages', '3A,3B,4A,4B');
-    expect(ok.status, ok.stderr).toBe(0);
-    const changed = run('plan', file(afterA), file(dryRun([...B, ...C, ...D])), '--expect-stages', '3A,3B,4A,4B');
-    expect(changed.status).toBe(1);
-    expect(changed.output).toBe('');
-    expect(changed.stderr).toMatch(/state changed since the plan step: expected apply of 3A,3B,4A,4B, now apply 3B,4A,4B/);
-    const nowSkip = run('plan', file(allApplied), file(dryRun([])), '--expect-stages', '4B');
-    expect(nowSkip.status).toBe(1);
-    expect(run('plan', file(production), file(dryRun([...A, ...B, ...C, ...D])), '--expect-stages').status).toBe(1);
-    expect(run('plan', file(production), file(dryRun([...A, ...B, ...C, ...D])), '--bogus', '3A').status).toBe(1);
-  });
-
-  it('verify-applied: succeeds only when every stage is wholly applied', () => {
-    const ok = run('verify-applied', file(allApplied));
-    expect(ok.status, ok.stderr).toBe(0);
-    expect(ok.stdout).toContain('stages 3A, 3B, 4A, 4B applied');
-    // afterC is production once the bot-connection release is applied and 4B is not yet (afterB: the test above).
-    for (const state of [production, afterA, afterC, history([...BASE, ...A, B[0]!]), history([...BASE, ...B])]) {
-      expect(run('verify-applied', file(state)).status).toBe(1);
-    }
-    expect(run('verify-applied').status).toBe(1);
-    expect(run('unknown-command').status).toBe(1);
   });
 });

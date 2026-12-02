@@ -1,35 +1,21 @@
 /**
- * Production migration gate for `.github/workflows/supabase-deploy.yml`.
+ * Reviewed migration manifest and the apply plan for the VPS database.
  *
- * The decision is taken from TWO independent CLI outputs, both requested with `--agent no --output-format json`
- * (Supabase CLI 2.120.0, pinned by pnpm-lock.yaml):
- *   * `supabase migration list`  → {"migrations":[{"local":"<v>|","remote":"<v>|","time":"…"}], …}
- *   * `supabase db push --dry-run` → {"upToDate":bool,"dryRun":true,"migrations":["<v>_<name>.sql", …], …}
- *     (a history the CLI itself rejects is printed as {"_tag":"Error", …} with a non-zero exit code).
- * plus the file names in `supabase/migrations` (assertLocalMigrationFiles).
+ * This copy has no hosted Supabase project: the former production gate (it read `supabase migration list` /
+ * `db push --dry-run` JSON of a linked hosted project) is gone. What stays is the useful part — an explicit, append-only
+ * manifest of the reviewed files (checked against approved SHA-256 hashes by migration-integrity.ts) — plus a planner
+ * for the ledger of the VPS database (`supabase_migrations.schema_migrations`, the same table the Supabase CLI keeps).
  *
- * How the CLI applies: `supabase db push` has NO selector for versions or groups. It applies EVERY local migration
- * that is missing from the remote history, in version order (and, without --include-all, refuses when such a
- * migration is older than the last applied one). `--dry-run` prints exactly that set. Therefore the gate never
- * "chooses" a stage: it derives which whole stages are pending and requires the dry-run to be exactly their files.
- * Whenever several stages are pending, a single `db push` applies them in stage order (3A, 3B, 4A, then 4B); the
- * gate reports that as e.g. `apply 3A,3B,4A,4B`.
+ * How migrations reach the VPS: infra/scripts/apply-migrations.sh applies each pending file in its OWN transaction
+ * together with its ledger row, so the ledger is always exact (a file is either fully applied and recorded, or not at
+ * all). The shell script re-verifies the SHA-256 of every file before running it and refuses anything not in the
+ * manifest. This module is the single source of truth for WHICH files and in WHAT order (infra/migrations.sha256 is
+ * generated from it by scripts/vps-migration-manifest.ts).
  *
  * Reviewed manifest (explicit file names, no patterns, append-only):
- *   * APPLIED_BASELINE_MIGRATION_FILES — reviewed history that must already be applied before any stage
- *     (incl. 20261026090000 / 20261026100000, which belong to the baseline, not to a release stage);
- *   * MIGRATION_STAGES — release stages in order (3A, 3B, 4A, then 4B); each is applied only as a whole.
- * The local migration directory and the local column of the history must be exactly this manifest.
- *
- * Accepted states (anything else throws, so the job stops before the database is changed):
- *   * apply — baseline applied; stages are a fully-applied prefix followed by a fully-pending suffix
- *     (pending = [3A, 3B, 4A, 4B], [3B, 4A, 4B], [4A, 4B] or [4B]); the dry-run plans exactly the pending stages'
- *     file names in order.
- *   * skip  — baseline and all stages confirmed applied in history, and the dry-run independently reports upToDate
- *     with an empty plan. An empty dry-run alone is never enough.
- * Rejected: partially applied stage, a later stage applied before an earlier one, unapplied baseline, unknown or
- * missing migrations (history or directory), wrong file names, remote-only or mismatching history rows, duplicates,
- * unsorted history, a dry-run that differs from the pending stages, CLI errors and unparseable output.
+ *   * APPLIED_BASELINE_MIGRATION_FILES — the original core history (kept under this name for the integrity manifest);
+ *   * MIGRATION_STAGES — later groups in order (3A, 3B, 4A, 4B). A stage is only a label here: on a new VPS database
+ *     everything is applied in one bootstrap run.
  */
 export const APPLIED_BASELINE_MIGRATION_FILES = [
   '20261014090000_core_schema.sql',
@@ -41,7 +27,6 @@ export const APPLIED_BASELINE_MIGRATION_FILES = [
   '20261017090000_harden_function_privileges.sql',
   '20261025090000_telegram_notifications_and_platform_admin.sql',
   '20261025090100_notification_secret_cleanup.sql',
-  // Release 2026-10-26: included in the reviewed baseline, not a release stage.
   '20261026090000_fulfillment_and_demo_lifecycle.sql',
   '20261026100000_admin_catalog_delete.sql',
 ] as const;
@@ -66,17 +51,13 @@ export const MIGRATION_STAGES = [
       '20261102090300_platform_admin_mfa_recovery.sql',
     ],
   },
-  // Expand: shop's own Telegram bot (tab «Подключение бота»). Additive only — new private tables, service-role RPCs,
-  // a trigger on private.shop_transfers; no existing table, row or function changes. 3C stays reserved for the
-  // stock-status Contract step (RELEASE.md).
+  // Shop's own Telegram bot (tab «Подключение бота»): private tables, service-role RPCs, a trigger on private.shop_transfers.
   {
     id: '4A',
     files: ['20261107090000_telegram_bot_connection.sql'],
   },
-  // Expand: admin, discounts and Telegram communications (deletion of LIVE shops with step-up MFA, discount price,
-  // «Рассылка», buyer order notification, Premium emoji). Backward compatible with the deployed frontend and Edge
-  // Functions: new nullable columns, new private tables, new service-role RPCs; the existing RPCs it replaces keep
-  // their signature and grants. Nothing is dropped and no privilege is revoked from a table.
+  // Admin, discounts and Telegram communications (deletion of LIVE shops with step-up MFA, discount price, «Рассылка»,
+  // buyer order notification, Premium emoji).
   {
     id: '4B',
     files: ['20261113090000_stage_4b_admin_discounts_broadcasts.sql'],
@@ -93,31 +74,15 @@ export const REVIEWED_MIGRATION_FILES: readonly string[] = [
   ...MIGRATION_STAGES.flatMap((s) => s.files),
 ];
 export const REVIEWED_MIGRATIONS: readonly string[] = REVIEWED_MIGRATION_FILES.map(versionOf);
-const BASELINE_VERSIONS: readonly string[] = APPLIED_BASELINE_MIGRATION_FILES.map(versionOf);
-
-export type MigrationPlan =
-  | { mode: 'apply'; stages: StageId[]; files: string[] }
-  | { mode: 'skip'; stages: []; files: [] };
-export type MigrationPlanMode = MigrationPlan['mode'];
-export interface MigrationHistoryRow {
-  local: string;
-  remote: string;
-}
-export interface DryRunPlan {
-  upToDate: boolean;
-  versions: string[];
-  files: string[];
-}
 
 const VERSION = /^\d{14}$/;
-const PLANNED_FILE = /^(\d{14})_[A-Za-z0-9_.-]+\.sql$/;
 const REVIEWED_FILE = /^(\d{14})_[a-z0-9_]+\.sql$/;
 
 function fail(reason: string): never {
-  throw new Error(`Migration gate: ${reason}`);
+  throw new Error(`Migration plan: ${reason}`);
 }
 
-/** Self-check of the manifest; runs at import time so a broken manifest can never produce a decision. */
+/** Self-check of the manifest; runs at import time so a broken manifest can never produce a plan. */
 export function assertManifestValid(files: readonly string[] = REVIEWED_MIGRATION_FILES): void {
   let previous = '';
   for (const file of files) {
@@ -128,8 +93,6 @@ export function assertManifestValid(files: readonly string[] = REVIEWED_MIGRATIO
   }
 }
 assertManifestValid();
-
-const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 /** The directory `supabase/migrations` must contain exactly the reviewed file names — nothing more, nothing less. */
 export function assertLocalMigrationFiles(entries: readonly string[]): void {
@@ -145,134 +108,49 @@ export function assertLocalMigrationFiles(entries: readonly string[]): void {
   for (const file of REVIEWED_MIGRATION_FILES) if (!present.has(file)) fail(`reviewed migration ${file} is missing in supabase/migrations`);
 }
 
-function parseJson(raw: string, what: string): Record<string, unknown> {
-  let value: unknown;
-  try {
-    value = JSON.parse(raw.trim());
-  } catch {
-    fail(`${what} output is not JSON, state can not be verified`);
+export type VpsMigrationPlan =
+  /** Ledger empty and the database has no application objects: apply the whole reviewed set, in order. */
+  | { mode: 'bootstrap'; files: string[] }
+  /** Ledger is an exact prefix of the manifest: apply the rest, in order. */
+  | { mode: 'apply'; files: string[] }
+  /** Everything is applied. */
+  | { mode: 'skip'; files: [] };
+
+export interface VpsDatabaseState {
+  /** Versions in `supabase_migrations.schema_migrations`, in the order the database returned them (sorted by the caller or not). */
+  appliedVersions: readonly string[];
+  /** True when `public` holds no tables/functions/types of the application (only the Supabase system objects exist). */
+  publicSchemaEmpty: boolean;
+}
+
+/**
+ * Decides what to apply to the VPS database. Fail-closed:
+ *   * an empty ledger is accepted ONLY on a database whose `public` schema is empty (bootstrap of the new database); an
+ *     empty ledger on a database that already has application objects means "unknown state" and stops;
+ *   * a non-empty ledger must be an exact, gap-free prefix of the reviewed manifest (no unknown, duplicate, out-of-order
+ *     or skipped version) — otherwise the database is not the one this repository describes.
+ */
+export function planVpsMigrations(state: VpsDatabaseState): VpsMigrationPlan {
+  const applied = [...state.appliedVersions];
+  for (const v of applied) if (!VERSION.test(v)) fail(`ledger contains an invalid version "${v}"`);
+  if (new Set(applied).size !== applied.length) fail('ledger lists a version twice');
+  const sorted = [...applied].sort();
+
+  if (sorted.length === 0) {
+    if (!state.publicSchemaEmpty) {
+      fail('the ledger is empty but the public schema already holds objects: this is not a new empty database, stopping');
+    }
+    return { mode: 'bootstrap', files: [...REVIEWED_MIGRATION_FILES] };
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${what} output is not a JSON object`);
-  const obj = value as Record<string, unknown>;
-  if ('_tag' in obj || 'error' in obj) fail(`${what} reported an error: ${JSON.stringify(obj.error ?? obj)}`);
-  return obj;
-}
 
-/** Strictly parse `supabase migration list --output-format json`. */
-export function parseMigrationList(raw: string): MigrationHistoryRow[] {
-  const obj = parseJson(raw, 'migration list');
-  if (!Array.isArray(obj.migrations)) fail('migration list has no "migrations" array');
-  if (obj.migrations.length === 0) fail('migration list is empty, wrong target or history can not be read');
-  return obj.migrations.map((row: unknown, i: number) => {
-    const r = row as Record<string, unknown> | null;
-    const local = r?.local;
-    const remote = r?.remote;
-    if (typeof local !== 'string' || typeof remote !== 'string') fail(`migration list row ${i} is malformed`);
-    for (const v of [local, remote]) if (v !== '' && !VERSION.test(v)) fail(`migration list row ${i} has an invalid version "${v}"`);
-    if (local === '' && remote === '') fail(`migration list row ${i} is empty`);
-    return { local, remote };
-  });
-}
-
-/** Strictly parse `supabase db push --dry-run --output-format json`. */
-export function parseDryRun(raw: string): DryRunPlan {
-  const obj = parseJson(raw, 'dry-run');
-  if (obj.dryRun !== true) fail('dry-run output is not marked as a dry run');
-  if (typeof obj.upToDate !== 'boolean') fail('dry-run output has no boolean "upToDate"');
-  if (!Array.isArray(obj.migrations)) fail('dry-run output has no "migrations" array');
-  const files: string[] = [];
-  const versions = obj.migrations.map((file: unknown) => {
-    const m = typeof file === 'string' ? PLANNED_FILE.exec(file) : null;
-    if (!m) fail(`dry-run planned an unrecognised entry ${JSON.stringify(file)}`);
-    files.push(m[0]);
-    return m[1]!;
-  });
-  if (obj.upToDate && versions.length > 0) fail('dry-run is both up to date and has planned migrations');
-  if (!obj.upToDate && versions.length === 0) fail('dry-run is not up to date but plans nothing');
-  return { upToDate: obj.upToDate, versions, files };
-}
-
-interface HistoryState {
-  pending: string[];
-  pendingStages: StageId[];
-}
-
-/** Consistency rules that hold in every accepted state. Returns the pending versions and the pending stages. */
-function checkHistory(rows: MigrationHistoryRow[]): HistoryState {
-  const seen = new Set<string>();
-  const applied = new Set<string>();
-  const pending: string[] = [];
-  let previous = '';
-  let lastApplied = '';
-  for (const { local, remote } of rows) {
-    if (local === '') fail(`remote history has ${remote}, which is not in supabase/migrations (inconsistent remote history)`);
-    if (remote !== '' && remote !== local) fail(`history row mismatch: local ${local}, remote ${remote}`);
-    if (seen.has(local)) fail(`migration ${local} is listed twice`);
-    if (local < previous) fail(`migration list is not in version order (${local} after ${previous})`);
-    seen.add(local);
-    previous = local;
-    if (remote === '') pending.push(local);
-    else {
-      applied.add(local);
-      lastApplied = local;
+  for (const [i, v] of sorted.entries()) {
+    const expected = REVIEWED_MIGRATIONS[i];
+    if (expected === undefined) fail(`ledger version ${v} is not in the reviewed manifest (unknown migration)`);
+    if (v !== expected) {
+      if (!REVIEWED_MIGRATIONS.includes(v)) fail(`ledger version ${v} is not in the reviewed manifest (unknown migration)`);
+      fail(`ledger has ${v} but ${expected} is missing before it (history has a gap)`);
     }
   }
-  // The local column must be exactly the reviewed manifest: no unknown and no missing versions.
-  for (const v of seen) if (!REVIEWED_MIGRATIONS.includes(v)) fail(`migration ${v} is not in the reviewed manifest (unknown migration)`);
-  for (const v of REVIEWED_MIGRATIONS) if (!seen.has(v)) fail(`reviewed migration ${v} is missing locally`);
-
-  for (const v of BASELINE_VERSIONS) if (!applied.has(v)) fail(`baseline migration ${v} is not applied in the remote history`);
-
-  const pendingStages: StageId[] = [];
-  for (const stage of MIGRATION_STAGES) {
-    const versions = stage.files.map(versionOf);
-    const done = versions.filter((v) => applied.has(v));
-    if (done.length > 0 && done.length < versions.length) {
-      const rest = versions.filter((v) => !applied.has(v));
-      fail(`partially applied stage ${stage.id}: ${done.join(', ')} applied, pending ${rest.join(', ')}`);
-    }
-    if (done.length === 0) pendingStages.push(stage.id);
-    else if (pendingStages.length > 0) {
-      fail(`stage ${stage.id} is applied but the earlier stage ${pendingStages.join(', ')} is not (out of order)`);
-    }
-  }
-
-  const firstPending = pending[0];
-  if (firstPending !== undefined && lastApplied > firstPending) {
-    fail(`pending migration ${firstPending} is older than the applied ${lastApplied} (out of order)`);
-  }
-  // Defensive: the pending history must be exactly the pending stages (holds by construction of the checks above).
-  const expected = stageFiles(pendingStages).map(versionOf);
-  if (!same(pending, expected)) fail(`pending migrations ${pending.join(', ')} are not exactly the stages ${pendingStages.join(', ')}`);
-  return { pending, pendingStages };
-}
-
-function stageFiles(stages: readonly StageId[]): string[] {
-  return MIGRATION_STAGES.filter((s) => stages.includes(s.id)).flatMap((s) => [...s.files]);
-}
-
-/** Decide whether the deploy may push the pending whole stages ('apply') or skip db push ('skip'); otherwise throws. */
-export function decideProductionMigrationPlan(migrationListJson: string, dryRunJson: string): MigrationPlan {
-  const { pendingStages } = checkHistory(parseMigrationList(migrationListJson));
-  const plan = parseDryRun(dryRunJson);
-
-  if (pendingStages.length === 0) {
-    if (!plan.upToDate) fail(`history shows everything applied but dry-run plans ${plan.versions.join(', ')}`);
-    return { mode: 'skip', stages: [], files: [] };
-  }
-  const files = stageFiles(pendingStages);
-  const versions = files.map(versionOf);
-  if (plan.upToDate || !same(plan.versions, versions)) {
-    fail(`dry-run plan ${plan.versions.join(', ') || 'none'} differs from expected stages ${pendingStages.join(', ')}: ${versions.join(', ')}`);
-  }
-  if (!same(plan.files, files)) {
-    fail(`dry-run file names ${plan.files.join(', ')} differ from the reviewed ${files.join(', ')}`);
-  }
-  return { mode: 'apply', stages: pendingStages, files };
-}
-
-/** After `db push` (or on skip): baseline and every stage must be confirmed applied, nothing pending. */
-export function assertReleaseApplied(migrationListJson: string): void {
-  const { pending } = checkHistory(parseMigrationList(migrationListJson));
-  if (pending.length > 0) fail(`after push these migrations are still pending: ${pending.join(', ')}`);
+  const pending = REVIEWED_MIGRATION_FILES.slice(sorted.length);
+  return pending.length === 0 ? { mode: 'skip', files: [] } : { mode: 'apply', files: [...pending] };
 }

@@ -178,7 +178,8 @@ describe('assertMigrationIntegrity: rejected', () => {
       (s) => `\uFEFF${s}`,
     ];
     for (const [i, edit] of edits.entries()) {
-      const dir = copyMigrations();
+      // LF copy: the edits assume LF text, so the result does not depend on the checkout's autocrlf setting.
+      const dir = copyMigrations('lf');
       editText(dir, A_FILE, edit);
       expect(check(dir), `edit ${i}`).toThrow(differs(A_FILE));
     }
@@ -288,11 +289,11 @@ describe('CLI scripts (independent of the working directory)', () => {
     expect(run('check-migration-integrity.ts', ['bogus'], elsewhere).status).toBe(1);
   });
 
-  it('a tampered checkout makes both CLIs exit non-zero before any plan (temporary copy of scripts + migrations)', () => {
-    // The scripts resolve supabase/migrations from their own location, so a copied tree checks its own copied files.
+  it('a tampered checkout makes the CLI exit non-zero (temporary copy of scripts + migrations)', () => {
+    // The script resolves supabase/migrations from its own location, so a copied tree checks its own copied files.
     const root = mkdtempSync(join(tmpRoot, 'repo-'));
     mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
-    for (const f of ['check-migration-integrity.ts', 'check-production-migration-plan.ts']) {
+    for (const f of ['check-migration-integrity.ts']) {
       writeFileSync(join(root, 'scripts', f), readFileSync(join(REPO, 'scripts', f)));
     }
     for (const f of ['migration-plan.ts', 'migration-integrity.ts', 'migration-integrity-manifest.ts']) {
@@ -304,38 +305,12 @@ describe('CLI scripts (independent of the working directory)', () => {
       const r = spawnSync(process.execPath, [tsx, join(root, 'scripts', script), ...args], { cwd: REPO, encoding: 'utf8' });
       return { status: r.status, stdout: r.stdout, stderr: r.stderr };
     };
-    const list = join(root, 'list.json');
-    writeFileSync(list, JSON.stringify({ migrations: REVIEWED_MIGRATION_FILES.map((f) => ({ local: f.slice(0, 14), remote: f.slice(0, 14), time: '' })) }));
-
     expect(runCopy('check-migration-integrity.ts').status).toBe(0); // intact copy passes
     editText(join(root, 'supabase', 'migrations'), B_FILE, (s) => `${s}-- tampered\n`);
     const integrity = runCopy('check-migration-integrity.ts');
     expect(integrity.status).toBe(1);
     expect(integrity.stderr).toMatch(new RegExp(differs(B_FILE).source.replace(/\$$/, '')));
     expect(integrity.stdout).toBe('');
-    const verify = runCopy('check-production-migration-plan.ts', ['verify-applied', list]);
-    expect(verify.status).toBe(1);
-    expect(verify.stdout).toBe('');
-    expect(verify.stderr).toContain(`${B_FILE}: approved`);
-    const plan = runCopy('check-production-migration-plan.ts', ['plan', list, list, '--expect-stages', '3A,3B,4A,4B']);
-    expect(plan.status).toBe(1);
-    expect(plan.stderr).toMatch(/content differs[\s\S]*Deployment stopped before any database change/);
-  });
-
-  it('check-production-migration-plan.ts runs the integrity check first, from any working directory', () => {
-    const list = join(elsewhere, 'list.json');
-    const dry = join(elsewhere, 'dry.json');
-    writeFileSync(list, JSON.stringify({ migrations: REVIEWED_MIGRATION_FILES.map((f) => ({ local: f.slice(0, 14), remote: f.slice(0, 14), time: '' })) }));
-    writeFileSync(dry, JSON.stringify({ upToDate: true, dryRun: true, migrations: [], seeds: [], roles: [] }));
-    const out = join(elsewhere, 'out.txt');
-    writeFileSync(out, '');
-    const plan = run('check-production-migration-plan.ts', ['plan', list, dry], elsewhere, { GITHUB_OUTPUT: out });
-    expect(plan.status, plan.stderr).toBe(0);
-    expect(plan.stdout).toMatch(/^Integrity: 22 reviewed migration file\(s\) match the approved SHA-256\.\nPlan: skip/);
-    expect(readFileSync(out, 'utf8')).toBe('mode=skip\nstages=\n');
-    const verify = run('check-production-migration-plan.ts', ['verify-applied', list], elsewhere);
-    expect(verify.status, verify.stderr).toBe(0);
-    expect(verify.stdout).toMatch(/^Integrity: 22 reviewed migration file\(s\) match the approved SHA-256\.\nVerified:/);
   });
 });
 

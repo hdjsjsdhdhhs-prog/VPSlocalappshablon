@@ -21,7 +21,7 @@ import {
   webhookUrl,
 } from './bot-welcome';
 
-const STORE = 'https://miniappdemo.pages.dev/s/noir-vapor/';
+const STORE = 'https://shop.example.com/s/noir-vapor/';
 
 describe('manager link', () => {
   it('accepts @username, t.me and https://t.me / telegram.me links and normalises them to https://t.me/<name>', () => {
@@ -116,13 +116,13 @@ describe('inline keyboard', () => {
 
 describe('public storefront URL', () => {
   it('is <PUBLIC_APP_URL>/s/<slug>/ of exactly that shop', () => {
-    expect(storefrontUrl('https://miniappdemo.pages.dev', 'noir-vapor')).toBe(STORE);
-    expect(storefrontUrl('https://miniappdemo.pages.dev/', 'mint-lab')).toBe('https://miniappdemo.pages.dev/s/mint-lab/');
-    expect(storefrontUrl('https://miniappdemo.pages.dev', 'Bad Slug')).toBeNull();
+    expect(storefrontUrl('https://shop.example.com', 'noir-vapor')).toBe(STORE);
+    expect(storefrontUrl('https://shop.example.com/', 'mint-lab')).toBe('https://shop.example.com/s/mint-lab/');
+    expect(storefrontUrl('https://shop.example.com', 'Bad Slug')).toBeNull();
   });
 
   it('refuses missing, http, localhost / private hosts, paths and queries', () => {
-    for (const raw of [undefined, '', 'http://miniappdemo.pages.dev', 'https://localhost', 'https://127.0.0.1', 'https://10.0.0.5', 'https://192.168.1.2', 'https://[::1]', 'https://app.localhost', 'https://x.dev/admin', 'https://x.dev/?a=1', 'https://u:p@x.dev']) {
+    for (const raw of [undefined, '', 'http://shop.example.com', 'https://localhost', 'https://127.0.0.1', 'https://10.0.0.5', 'https://192.168.1.2', 'https://[::1]', 'https://app.localhost', 'https://x.dev/admin', 'https://x.dev/?a=1', 'https://u:p@x.dev']) {
       expect(normalizePublicAppUrl(raw), String(raw)).toBeNull();
     }
   });

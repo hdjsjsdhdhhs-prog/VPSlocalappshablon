@@ -22,7 +22,7 @@ globalThis.ResizeObserver ??= class {
 const TOKEN = '123456789:AAFakeTokenForUnitTestsOnly_abcdefghij';
 const SECRET = TOKEN.split(':')[1]!;
 const shop = { id: 'shop-a', slug: 'noir-vapor', name: 'Noir Vapor' } as AdminShop;
-const STORE = 'https://miniappdemo.pages.dev/s/noir-vapor/';
+const STORE = 'https://shop.example.com/s/noir-vapor/';
 const WELCOME_DEFAULT =
   'Добро пожаловать в {название_магазина}\n\nНажмите кнопку "Открыть приложение", чтобы просмотреть каталог и ознакомиться с товарами.\n\nПо вопросам и помощи нажмите кнопку "Связаться с менеджером" ниже.';
 

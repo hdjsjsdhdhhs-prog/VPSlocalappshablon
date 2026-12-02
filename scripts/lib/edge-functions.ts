@@ -98,11 +98,6 @@ export function configuredFunctions(configToml: string): string[] {
   return [...configToml.matchAll(/^\[functions\.([a-z0-9-]+)\]\s*$/gm)].map((m) => m[1]!).sort();
 }
 
-/** Function names deployed by .github/workflows/supabase-deploy.yml (`supabase functions deploy <name>`). */
-export function deployedFunctions(workflowYaml: string): string[] {
-  return [...workflowYaml.matchAll(/supabase functions deploy ([a-z0-9-]+)/g)].map((m) => m[1]!).sort();
-}
-
 /** Every module specifier imported by a source file (static `import … from`, `export … from`, dynamic `import()`). */
 export function importSpecifiers(source: string): string[] {
   return [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]/gm)].map((m) => m[1]!);

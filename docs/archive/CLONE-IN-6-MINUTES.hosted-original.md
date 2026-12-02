@@ -1,3 +1,9 @@
+> **АРХИВ. НЕ ИСПОЛЬЗУЕТСЯ. НЕ ВЫПОЛНЯТЬ КОМАНДЫ ИЗ ЭТОГО ДОКУМЕНТА.**
+> Документ относится к hosted-оригиналу (Supabase Cloud, Cloudflare Pages, GitHub Actions release). В этой VPS-платформе
+> hosted-инфраструктуры нет, а команды из него (`supabase link`, `db push`, `functions deploy`, `wrangler`, release workflow)
+> могли бы затронуть коммерческий оригинал. Актуальная эксплуатация — [infra/README.md](../../infra/README.md) и `CLAUDE.md`.
+> Production-идентификаторы в тексте заменены на `<...REDACTED>`.
+
 # Новый магазин: короткая процедура
 
 Предполагается, что платформа уже развёрнута (SETUP.md): Supabase-проект с миграциями и функциями, frontend на домене,
