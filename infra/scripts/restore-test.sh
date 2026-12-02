@@ -11,7 +11,8 @@
 #
 # What is rebuilt: the physical base backup (pg_basebackup) + the archived WAL (point-in-time recovery to the end of the
 # archive), the Vault root key volume, .env/functions.env/compose/Storage objects/Edge Functions.
-# What is checked (test canaries from restore-canary.sh): PostgreSQL opens after recovery, 22 migrations in the ledger, RLS on
+# What is checked (test canaries from restore-canary.sh): PostgreSQL opens after recovery, the migration ledger holds as many rows
+# as the newest release manifest on this VPS (releases/*/migrations.sha256, the file apply-migrations.sh applies), RLS on
 # every public table, Vault decrypts the canary secret, Auth signs the canary user in, Storage serves identical bytes,
 # PostgREST does not leak orders to anon, the Edge Functions answer, and (optionally) a marker written AFTER the base backup
 # is present, i.e. WAL replay works (this measures the data loss window).
@@ -106,7 +107,14 @@ API=http://127.0.0.1:55421
 
 [ "$(sql 'select pg_is_in_recovery()')" = f ] && ok "PostgreSQL opened: recovery finished, accepting writes, timeline $(sql 'select timeline_id from pg_control_checkpoint()')" || bad "database still in recovery"
 [ "$(sql 'show server_version_num' | cut -c1-2)" = 17 ] && ok "PostgreSQL major 17 ($(sql 'show server_version'))" || bad "unexpected PostgreSQL version"
-n=$(sql 'select count(*) from supabase_migrations.schema_migrations'); [ "$n" = 22 ] && ok "migration ledger: $n/22" || bad "migration ledger has $n rows"
+# Expected ledger size = files in the newest release manifest (release ids start with a UTC timestamp, so name order = time order).
+# It is never a literal: every new migration would otherwise turn this rehearsal into a false failure.
+MANIFEST=$(ls -1 "$ROOT"/releases/*/migrations.sha256 2>/dev/null | sort | tail -n 1 || true)
+want=""; [ -n "$MANIFEST" ] && want=$(wc -l < "$MANIFEST" | tr -d ' ')
+n=$(sql 'select count(*) from supabase_migrations.schema_migrations')
+if [[ "$want" =~ ^[1-9][0-9]*$ ]]; then
+  [ "$n" = "$want" ] && ok "migration ledger: $n/$want (manifest ${MANIFEST#"$ROOT"/})" || bad "migration ledger has $n rows, manifest ${MANIFEST#"$ROOT"/} lists $want"
+else bad "no release manifest to compare the migration ledger with (looked for $ROOT/releases/*/migrations.sha256); ledger has $n rows"; fi
 t=$(sql "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r'")
 r=$(sql "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and c.relrowsecurity")
 [ "$t" = "$r" ] && [ "$t" -gt 0 ] && ok "RLS enabled on all $t public tables" || bad "RLS: $r of $t public tables"
