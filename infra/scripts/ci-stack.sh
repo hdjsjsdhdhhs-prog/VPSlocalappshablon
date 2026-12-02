@@ -271,6 +271,11 @@ case "${1:-}" in
     docker exec -i "$DB" psql -U supabase_admin -d postgres -X -q -c "alter role postgres with password 'postgres'" >/dev/null
     migrate
     DC restart rest storage >/dev/null   # PostgREST schema cache + Storage after the schema exists
+    # A restart clears the health state: wait until both answer again, otherwise the first test file meets a cold Storage/PostgREST
+    # (seen as a one-off `upload: denied` in platform-admin-mfa right after `up`). Same loop and cap (120 s each) as above.
+    for c in vpslocalappshablon-ci-storage vpslocalappshablon-ci-rest; do
+      for _ in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null)" = healthy ] && break; sleep 2; done
+    done
     deploy_functions
     log "CI stack is up: API http://127.0.0.1:54421, mail UI http://127.0.0.1:54424"
     ;;

@@ -72,7 +72,9 @@ describe('tenant:seed is idempotent and preserves owner edits', () => {
       expect(seed(slug), slug).toMatch(/\+0 вариантов/);
       expect(await prices(slug), slug).toEqual(first);
     }
-  });
+    // Every tenant under tenants/ is seeded twice through `pnpm tenant:seed` (a fresh tsx process each time). On the CI stack the runner is
+    // capped at CPUQuota=40%, where this takes 45-70 s, so the default 60 s limit made a correct run flaky. Assertions are unchanged.
+  }, 180_000);
 
   it('seeded Noir Salt flavors and Aurum Pod colors all sell at their product price', async () => {
     const { data: shop } = await admin.from('shops').select('id').eq('slug', 'noir-vapor').single();
