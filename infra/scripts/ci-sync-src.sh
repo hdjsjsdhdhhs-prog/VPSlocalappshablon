@@ -15,7 +15,7 @@ O=(-o IdentitiesOnly=yes -o PreferredAuthentications=publickey -o PasswordAuthen
 [ -z "${VPS_KNOWN_HOSTS:-}" ] || O+=(-o "UserKnownHostsFile=$VPS_KNOWN_HOSTS")
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # Every stage of every pipeline below must succeed (pipefail): a failed tar/scp/ssh/pnpm stops the script before the success line.
-git ls-files -co --exclude-standard -z | grep -zv -e '^prompt' -e '^ssh-key' -e '^\.claude/rules/.*\.local\.md$' | tar --null -T - -czf "$T/src.tgz"
+git ls-files -co --exclude-standard -z | grep -zv -e '^prompt' -e '^agent-bridge/' -e '^ssh-key' -e '^\.claude/rules/.*\.local\.md$' | tar --null -T - -czf "$T/src.tgz"
 tar -tzf "$T/src.tgz" >/dev/null || die "the local source archive is corrupt"
 sum=$(sha256sum "$T/src.tgz" | cut -d' ' -f1)
 echo "sending $(tar -tzf "$T/src.tgz" | wc -l) files, sha256 $sum"
