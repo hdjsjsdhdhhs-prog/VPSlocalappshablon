@@ -124,6 +124,8 @@ const EXPECTED: Record<string, Roles> = {
   'public.platform_shop_delete_preview(uuid,uuid)': r(false, false, true),
   'public.platform_shop_delete_challenge(uuid,uuid)': r(false, false, true),
   'public.platform_shop_delete_begin(uuid,uuid,text)': r(false, false, true),
+  // Personal marks of platform admins on shops (20261202090000): platform-admin Edge Function only, aal2 actor re-checked inside.
+  'public.platform_set_shop_mark(uuid,uuid,text)': r(false, false, true),
 };
 
 /** Functions that existed on the hosted project when the hardening migration was written (17.10.2026). */

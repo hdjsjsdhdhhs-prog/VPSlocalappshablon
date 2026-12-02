@@ -109,6 +109,8 @@ function actorCalls(actor: string, shopId: string): Array<[string, Record<string
     ['platform_shop_delete_preview', { p_actor: actor, p_shop_id: shopId }],
     ['platform_shop_delete_challenge', { p_actor: actor, p_shop_id: shopId }],
     ['platform_shop_delete_begin', { p_actor: actor, p_shop_id: shopId, p_confirm_slug: 'x' }],
+    // Personal marks of platform admins (20261202090000): private.assert_platform_admin before anything else.
+    ['platform_set_shop_mark', { p_actor: actor, p_shop_id: shopId, p_mark: 'interested' }],
   ];
 }
 

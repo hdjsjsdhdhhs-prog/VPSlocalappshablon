@@ -26,7 +26,7 @@ const tmpRoot = mkdtempSync(join(tmpdir(), 'migration-integrity-'));
 afterAll(() => rmSync(tmpRoot, { recursive: true, force: true }));
 let n = 0;
 type Eol = 'as-is' | 'lf' | 'crlf';
-/** Copy the 22 real migrations into a fresh directory, optionally with all line endings forced to LF or CRLF. */
+/** Copy the real (reviewed) migrations into a fresh directory, optionally with all line endings forced to LF or CRLF. */
 function copyMigrations(eol: Eol = 'as-is'): string {
   const dir = join(tmpRoot, `m${n++}`);
   mkdirSync(dir);
@@ -50,12 +50,12 @@ const check = (dir: string, manifest?: readonly MigrationIntegrityEntry[]) => ()
 const differs = (file: string) => new RegExp(`content differs from the approved SHA-256 in 1 file\\(s\\):\\n  ${file}: approved [0-9a-f]{64}, actual [0-9a-f]{64}$`);
 
 describe('integrity manifest', () => {
-  it('has exactly one well-formed SHA-256 per reviewed migration, in the gate manifest order (11 + 5 + 4 + 1 + 1 = 22)', () => {
-    expect(MIGRATION_INTEGRITY_MANIFEST).toHaveLength(22);
+  it('has exactly one well-formed SHA-256 per reviewed migration, in the gate manifest order (11 + 5 + 4 + 1 + 1 + 1 = 23)', () => {
+    expect(MIGRATION_INTEGRITY_MANIFEST).toHaveLength(23);
     expect(MIGRATION_INTEGRITY_MANIFEST.map((e) => e.file)).toEqual([...REVIEWED_MIGRATION_FILES]);
     expect(REVIEWED_MIGRATION_FILES).toEqual([...APPLIED_BASELINE_MIGRATION_FILES, ...MIGRATION_STAGES.flatMap((s) => s.files)]);
     for (const { file, sha256 } of MIGRATION_INTEGRITY_MANIFEST) expect(sha256, file).toMatch(/^[0-9a-f]{64}$/);
-    expect(new Set(MIGRATION_INTEGRITY_MANIFEST.map((e) => e.sha256)).size).toBe(22);
+    expect(new Set(MIGRATION_INTEGRITY_MANIFEST.map((e) => e.sha256)).size).toBe(23);
     expect(() => assertIntegrityManifestValid()).not.toThrow();
   });
 
@@ -76,7 +76,7 @@ describe('integrity manifest', () => {
     );
     expect(() => assertIntegrityManifestValid([...m, m[0]!])).toThrow(new RegExp(`lists ${BASE_FILE} twice`));
     expect(() => assertIntegrityManifestValid([m[1]!, m[0]!, ...m.slice(2)])).toThrow(/order differs/);
-    expect(() => assertIntegrityManifestValid([...m, null as unknown as MigrationIntegrityEntry])).toThrow(/entry 22 is malformed/);
+    expect(() => assertIntegrityManifestValid([...m, null as unknown as MigrationIntegrityEntry])).toThrow(/entry 23 is malformed/);
   });
 
   it('rejects malformed hash values', () => {
@@ -270,8 +270,8 @@ describe('CLI scripts (independent of the working directory)', () => {
       const r = run('check-migration-integrity.ts', [], cwd);
       expect(r.status, r.stderr).toBe(0);
       for (const { file, sha256 } of MIGRATION_INTEGRITY_MANIFEST) expect(r.stdout).toContain(`OK  ${sha256}  ${file}`);
-      expect(r.stdout).toContain('all 22 reviewed migration file(s)');
-      expect(r.stdout).toContain('(baseline 11, 3A 5, 3B 4, 4A 1, 4B 1)');
+      expect(r.stdout).toContain('all 23 reviewed migration file(s)');
+      expect(r.stdout).toContain('(baseline 11, 3A 5, 3B 4, 4A 1, 4B 1, 5A 1)');
     }
   });
 
@@ -325,11 +325,55 @@ describe('stock status: Expand only, no Contract (3C) in this release', () => {
       .replace(/\s+/g, ' ')
       .toLowerCase();
 
-  it('the release has exactly the Expand stages 3A, 3B, 4A and 4B; no 3C stage and no migration after 4B', () => {
-    expect(MIGRATION_STAGES.map((s) => s.id)).toEqual(['3A', '3B', '4A', '4B']);
+  it('the release has exactly the Expand stages 3A, 3B, 4A, 4B and 5A; no 3C stage and no migration after 5A', () => {
+    expect(MIGRATION_STAGES.map((s) => s.id)).toEqual(['3A', '3B', '4A', '4B', '5A']);
     expect(MIGRATION_STAGES[1].files).toContain(STOCK_FILE);
     expect(readdirSync(DEFAULT_MIGRATIONS_DIR).sort()).toEqual([...REVIEWED_MIGRATION_FILES].sort());
-    expect(REVIEWED_MIGRATION_FILES.at(-1)).toBe('20261113090000_stage_4b_admin_discounts_broadcasts.sql');
+    expect(REVIEWED_MIGRATION_FILES.at(-1)).toBe('20261202090000_platform_shop_marks.sql');
+  });
+
+  it('5A (platform shop marks) is additive and private: new table with RLS and no client grants, service_role-only functions, nothing dropped or altered', () => {
+    const file = MIGRATION_STAGES[4].files[0];
+    const sql = sqlOf(file);
+    const top = sql.replace(/\$\$[\s\S]*?\$\$/g, ' '); // statements outside function bodies
+    expect(top, file).not.toMatch(/\bdrop\b/);
+    expect(top, file).not.toMatch(/\balter table (?!private\.platform_shop_marks enable row level security)/);
+    expect(top, file).not.toMatch(/\b(update|delete from|insert into) (public|private)\./);
+    expect(top, file).not.toMatch(/\bgrant [^;]*\b(anon|authenticated)\b/);
+    // The only table: private, RLS on without a policy, every client role revoked.
+    expect([...top.matchAll(/create table ([a-z_.]+) /g)].map((m) => m[1])).toEqual(['private.platform_shop_marks']);
+    expect(top).toContain('alter table private.platform_shop_marks enable row level security;');
+    expect(top).not.toMatch(/create policy/);
+    expect(top).toContain('revoke all on private.platform_shop_marks from public, anon, authenticated;');
+    // The mark is bound to the shop by a cascading key and limited to the three values by a check.
+    expect(top).toContain('shop_id uuid primary key references public.shops (id) on delete cascade');
+    expect(top).toContain("check (mark in ('interested', 'declined', 'ready_to_ship'))");
+    // Both public functions: platform admins only (SQL) and service_role only (EXECUTE).
+    const created = [...new Set([...top.matchAll(/create or replace function (public\.[a-z0-9_]+)\(/g)].map((m) => m[1]!))].sort();
+    expect(created).toEqual(['public.platform_list_shops', 'public.platform_set_shop_mark']);
+    for (const fn of created) {
+      expect(top, fn).toMatch(new RegExp(`revoke all on function ${fn.replace('.', '\\.')}\\([^)]*\\) from public, anon, authenticated;`));
+      expect(top, fn).toMatch(new RegExp(`grant execute on function ${fn.replace('.', '\\.')}\\([^)]*\\) to service_role;`));
+    }
+    expect(sql.match(/perform private\.assert_platform_admin\(p_actor\)/g)).toHaveLength(2);
+    // Step 1 of every deletion purges the mark itself: private.shop_leftover_rows refuses to go on while any table with a
+    // shop_id column still holds a row of the shop, and the shop row (with its cascade) stays until finalize.
+    expect(top).toContain('create or replace function private.shop_delete_begin(p_actor uuid, p_shop public.shops, p_step_up_at timestamptz)');
+    expect(sql).toContain('delete from private.platform_shop_marks where shop_id = p_shop.id;');
+    expect(top).toContain('revoke all on function private.shop_delete_begin(uuid, public.shops, timestamptz) from public, anon, authenticated;');
+  });
+
+  it('5A keeps shop_delete_begin identical to its 4B definition apart from the purge of the mark', () => {
+    const body = (file: string) => {
+      const text = readFileSync(join(DEFAULT_MIGRATIONS_DIR, file), 'utf8').replace(/\r\n/g, '\n');
+      const start = text.indexOf('create or replace function private.shop_delete_begin(');
+      return text.slice(start, text.indexOf('\n$$;', start) + 4).split('\n');
+    };
+    const before = body(MIGRATION_STAGES[3].files[0]);
+    const after = body(MIGRATION_STAGES[4].files[0]);
+    expect(after.filter((line) => !before.includes(line))).toEqual(['  delete from private.platform_shop_marks where shop_id = p_shop.id;']);
+    expect(before.filter((line) => !after.includes(line))).toEqual([]);
+    expect(after).toHaveLength(before.length + 1);
   });
 
   it('4B (admin, discounts, Telegram communications) is Expand: existing tables only gain nullable columns, nothing is dropped or revoked from a table, every public function is service_role only', () => {

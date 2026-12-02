@@ -16,8 +16,9 @@ const A_FILES = [...MIGRATION_STAGES[0].files];
 const B_FILES = [...MIGRATION_STAGES[1].files];
 const C_FILES = [...MIGRATION_STAGES[2].files];
 const D_FILES = [...MIGRATION_STAGES[3].files];
+const E_FILES = [...MIGRATION_STAGES[4].files];
 // After every reviewed version (an unknown migration added later).
-const EXTRA = '20261120090000';
+const EXTRA = '20261220090000';
 
 describe('reviewed manifest', () => {
   it('is exactly the reviewed baseline followed by the ordered stages, by explicit file name', () => {
@@ -34,7 +35,7 @@ describe('reviewed manifest', () => {
       '20261026090000_fulfillment_and_demo_lifecycle.sql',
       '20261026100000_admin_catalog_delete.sql',
     ]);
-    expect(MIGRATION_STAGES.map((s) => s.id)).toEqual(['3A', '3B', '4A', '4B']);
+    expect(MIGRATION_STAGES.map((s) => s.id)).toEqual(['3A', '3B', '4A', '4B', '5A']);
     expect(A_FILES).toEqual([
       '20261030090000_owner_change_security.sql',
       '20261030090100_checkout_demo_guard_and_limits.sql',
@@ -50,7 +51,8 @@ describe('reviewed manifest', () => {
     ]);
     expect(C_FILES).toEqual(['20261107090000_telegram_bot_connection.sql']);
     expect(D_FILES).toEqual(['20261113090000_stage_4b_admin_discounts_broadcasts.sql']);
-    expect(REVIEWED_MIGRATION_FILES).toHaveLength(22);
+    expect(E_FILES).toEqual(['20261202090000_platform_shop_marks.sql']);
+    expect(REVIEWED_MIGRATION_FILES).toHaveLength(23);
     expect(() => assertManifestValid()).not.toThrow();
   });
 
@@ -86,7 +88,7 @@ describe('planVpsMigrations: new empty VPS database (bootstrap)', () => {
   it('an empty ledger on an empty public schema bootstraps the whole reviewed set, in order', () => {
     const plan = planVpsMigrations({ appliedVersions: [], publicSchemaEmpty: true });
     expect(plan).toEqual({ mode: 'bootstrap', files: [...REVIEWED_MIGRATION_FILES] });
-    expect(plan.files).toHaveLength(22);
+    expect(plan.files).toHaveLength(23);
   });
 
   it('an empty ledger but objects in public is NOT a new database: stop (never guess the state)', () => {

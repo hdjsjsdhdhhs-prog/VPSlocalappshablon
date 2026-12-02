@@ -87,4 +87,6 @@ export const RPC_ERRORS: Record<string, number> = {
   // Deletion of any shop incl. LIVE (20261113090000): a TOTP code verified for this very deletion is required.
   mfa_step_up_required: 403,
   bot_cleanup_failed: 409,
+  // Personal shop marks (20261202090000): a value that is neither null nor one of the three marks.
+  invalid_mark: 400,
 };

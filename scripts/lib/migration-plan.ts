@@ -62,6 +62,12 @@ export const MIGRATION_STAGES = [
     id: '4B',
     files: ['20261113090000_stage_4b_admin_discounts_broadcasts.sql'],
   },
+  // Personal marks of platform administrators on shops (agent-bridge goal 3): one private table, one service-role RPC,
+  // platform_list_shops gains the `mark` key.
+  {
+    id: '5A',
+    files: ['20261202090000_platform_shop_marks.sql'],
+  },
 ] as const;
 
 export type StageId = (typeof MIGRATION_STAGES)[number]['id'];

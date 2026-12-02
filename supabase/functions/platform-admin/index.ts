@@ -14,6 +14,10 @@
 //     | { action: 'demo-delete-resume', shopId }
 //     | { action: 'shop-delete-preview', shopId } | { action: 'shop-delete-challenge', shopId }
 //     | { action: 'shop-delete', shopId, confirmSlug }
+//     | { action: 'set-mark', shopId, mark: 'interested' | 'declined' | 'ready_to_ship' | null }
+// A mark (20261202090000) is the platform admins' own private bookkeeping on a shop; `null` clears it. It is stored in
+// a private table and read back only through `list`; the SQL function (private.assert_platform_admin) is the only
+// writer, so a shop member can neither read nor write it. The `mark` field is required (a missing field is invalid).
 // MFA (20261102090000): every action requires an aal2 access token. An aal1 token is refused here before any RPC,
 // Auth or Storage call, and independently the SQL refuses every platform right unless the forwarded session is a
 // live aal2 session of the actor (the session is forwarded only for an aal2 token).
@@ -61,6 +65,8 @@ const bodySchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('shop-delete-preview'), shopId: z.uuid() }),
   z.object({ action: z.literal('shop-delete-challenge'), shopId: z.uuid() }),
   z.object({ action: z.literal('shop-delete'), shopId: z.uuid(), confirmSlug: z.string().trim().min(1).max(40) }),
+  // `mark` is required: null clears the mark, a missing field is a validation error (never a silent clear).
+  z.object({ action: z.literal('set-mark'), shopId: z.uuid(), mark: z.enum(['interested', 'declined', 'ready_to_ship']).nullable() }),
 ]);
 
 type Body = z.infer<typeof bodySchema>;
@@ -318,6 +324,12 @@ Deno.serve(async (req) => {
     const { data, error } = await db.rpc('platform_shop_delete_challenge', { p_actor: auth.userId, p_shop_id: body.shopId });
     if (error) return rpcError(req, body.action, error);
     return json(req, 200, { challenge: data });
+  }
+  if (body.action === 'set-mark') {
+    // The actor is the verified caller; the SQL re-checks platform admin + aal2 and the value of the mark.
+    const { data, error } = await db.rpc('platform_set_shop_mark', { p_actor: auth.userId, p_shop_id: body.shopId, p_mark: body.mark });
+    if (error) return rpcError(req, body.action, error);
+    return json(req, 200, data);
   }
 
   const call =
