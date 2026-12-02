@@ -28,7 +28,7 @@ scp "${O[@]}" "$T/docker-compose.ci.yml.sha256" "root@$VPS_HOST:/opt/vpslocalapp
 scp "${O[@]}" infra/scripts/*.sh "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/"
 scp -r "${O[@]}" infra/supabase/edge-runtime "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/"
 # The remote part: verify the transfer, unpack, install with the pnpm version pinned by package.json (packageManager).
-# `ci-stack.sh` is installed last, so a failed unpack/install never leaves a half-updated CI toolchain behind.
+# `ci-stack.sh` and `ci-watchdog.sh` are installed last, so a failed unpack/install never leaves a half-updated CI toolchain behind.
 ssh "${O[@]}" "root@$VPS_HOST" bash -s "$sum" <<'REMOTE'
 set -euo pipefail
 sum=$1
@@ -52,5 +52,6 @@ echo "pnpm $got (pinned by package.json)"
 pnpm install --frozen-lockfile </dev/null 2>&1 | tail -15
 cd "$R"
 install -m 700 incoming/ci-stack.sh scripts/ci-stack.sh
+install -m 700 incoming/ci-watchdog.sh scripts/ci-watchdog.sh
 REMOTE
 echo "source synced to /opt/vpslocalappshablon/ci-src"

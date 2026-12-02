@@ -40,7 +40,7 @@ Docker: compose project `vpslocalappshablon`; контейнеры `vpslocalapps
 | `backup.sh` | VPS (cron) | restic: WAL + Storage + конфиг каждые 30 мин, pg_basebackup + ключ Vault ежедневно |
 | `vault-key-backup.sh` | VPS (cron) | зашифрованная (age) копия корневого ключа Vault + SHA-256 |
 | `restore-test.sh` | VPS | репетиция восстановления в изолированном окружении |
-| `ci-stack.sh`, `ci-sync-src.sh` | VPS / Git Bash | изолированный CI-стек + интеграционные тесты |
+| `ci-stack.sh`, `ci-sync-src.sh`, `ci-watchdog.sh` | VPS / Git Bash | изолированный CI-стек + интеграционные тесты + защитный watchdog |
 | `release.sh` | Git Bash на рабочей машине | полный релиз: проверки → сборка → загрузка → миграции → функции → статика → smoke |
 
 ## CI-стек (`ci-sync-src.sh`, `ci-stack.sh`)
@@ -78,6 +78,12 @@ VPS_HOST=<ip> VPS_KEY=<ключ> VPS_KNOWN_HOSTS=<known_hosts> bash infra/script
   | healthcheck `meta` | тот же настоящий запрос `GET /health` (ожидается 200), что и в образе; `timeout` 15 с, `start_period` 180 с, `interval` 30 с, `retries` 3. Проба — новый процесс `node` (~1 CPU-секунда), при 0,05 vCPU она не укладывалась в 5 с, а сам `meta` стартовал ~5 минут |
   | Тестовый раннер | `systemd-run --scope -p CPUQuota=40%` (включается автоматически; `nice` лимит CPU не даёт и не заменяет его) |
   | Итого CI | ≤ 2,0 vCPU из 4; рабочему стеку остаётся ≥ 2 vCPU |
+
+* **Watchdog** (`ci-watchdog.sh run <лог>`, запускается перед `up`, останавливается после `test`; `sample` — один замер без остановки).
+  Только читает; при срабатывании выполняет `ci-stack.sh stop` (только CI, без `down`/`reset`/`-v`). Пороги — константы файла.
+  Немедленная остановка: MemAvailable < 1,5 ГиБ, OOM (ядро или контейнер CI), unhealthy или пропавший production-контейнер,
+  упоминание production URL / реального Telegram API в логах CI или теста, нечитаемый замер. Единственное условие с выдержкой:
+  `load5 > 4.0` непрерывно 30 с (замер каждые ~10 с; один замер ниже порога обнуляет отсчёт). Тесты: `scripts/lib/ci-watchdog.test.ts`.
 
 **`reset` — не часть обычного сценария.** Он удаляет CI-контейнеры, тома и каталоги данных CI-БД и рассматривается только если
 CI-БД нельзя починить или стек нужно пересоздать с нуля (повреждённый кластер, смена major PostgreSQL по отдельному плану). Не
