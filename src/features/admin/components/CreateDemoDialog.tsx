@@ -39,6 +39,7 @@ const errorText = (e: unknown) => (e instanceof AdminApiError && ERRORS[e.code])
 export function CreateDemoDialog({ shops, open, onOpenChange }: { shops: PlatformShop[]; open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
   const templates = shops.filter((s) => s.is_demo && s.status === 'active');
+  const inactiveDemos = shops.filter((s) => s.is_demo && s.status !== 'active').length;
   const defaultTemplate = defaultTemplateOf(templates);
   const [templateId, setTemplateId] = useState(defaultTemplate?.id ?? '');
   const [name, setName] = useState('');
@@ -156,7 +157,19 @@ export function CreateDemoDialog({ shops, open, onOpenChange }: { shops: Platfor
             <div className="space-y-1.5">
               <Label htmlFor="demo-template">Шаблон</Label>
               {templates.length === 0 ? (
-                <p className="text-sm text-destructive">Нет активных DEMO-магазинов, которые можно использовать как шаблон.</p>
+                <Alert data-testid="create-demo-no-template">
+                  <AlertDescription className="space-y-1">
+                    <span className="block font-medium">
+                      {inactiveDemos === 0
+                        ? 'Нет ни одного DEMO-магазина, поэтому создавать не из чего.'
+                        : `DEMO-магазинов: ${inactiveDemos}, но ни один не активен (приостановлен или удаляется), поэтому создавать не из чего.`}
+                    </span>
+                    <span className="block">
+                      Шаблоном служит только активный DEMO-магазин, а создать его из этого окна нельзя. Попросите оператора платформы{' '}
+                      {inactiveDemos === 0 ? 'добавить DEMO-шаблон' : 'восстановить DEMO-шаблон'} на сервере, затем обновите страницу.
+                    </span>
+                  </AlertDescription>
+                </Alert>
               ) : (
                 <Select value={templateId} onValueChange={setTemplateId}>
                   <SelectTrigger id="demo-template" className="w-full" data-testid="create-demo-template">

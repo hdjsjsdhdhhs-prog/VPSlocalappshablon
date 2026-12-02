@@ -1,8 +1,10 @@
+import { PlusIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { EmptyState, ErrorState, PageSpinner } from '@/components/state-views';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { queryKeys } from '@/domain/query-keys';
 import { ShopLogo } from '@/features/storefront/components/ShopLogo';
 import { fetchMyShops } from '../api';
@@ -11,6 +13,7 @@ import { AdminTopBar } from '../components/AdminTopBar';
 import { ShopSearchInput } from '../components/ShopSearchInput';
 import { ShopModeBadge, ShopQuickLinks } from '../components/ShopQuickLinks';
 import { matchesShopSearch, storefrontPath } from '../shop-search';
+import { useIsPlatformAdmin } from '../use-platform-admin';
 
 const ROLE_LABELS: Record<string, string> = { owner: 'Владелец', manager: 'Менеджер' };
 
@@ -18,6 +21,8 @@ const ROLE_LABELS: Record<string, string> = { owner: 'Владелец', manager
 export function ShopsPage() {
   const { session } = useSession();
   const shops = useQuery({ queryKey: queryKeys.adminShops(session?.user.id ?? ''), queryFn: fetchMyShops, enabled: !!session });
+  // Cosmetic only (the server checks every platform right): a platform admin gets the way to the platform section.
+  const isPlatformAdmin = useIsPlatformAdmin().data === true;
   const [query, setQuery] = useState('');
   const visible = useMemo(
     () => (shops.data ?? []).filter(({ shop }) => matchesShopSearch(query, shop.name, shop.slug)),
@@ -30,16 +35,37 @@ export function ShopsPage() {
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">Мои магазины</h1>
         <ShopSearchInput value={query} onChange={setQuery} />
+        {isPlatformAdmin && (
+          <Button asChild>
+            <Link to="/admin/platform?create=demo" data-testid="my-shops-create-demo">
+              <PlusIcon aria-hidden /> Создать DEMO-магазин
+            </Link>
+          </Button>
+        )}
       </div>
       {shops.isPending ? (
         <PageSpinner />
       ) : shops.isError ? (
         <ErrorState onRetry={() => void shops.refetch()} />
       ) : shops.data.length === 0 ? (
-        <EmptyState
-          title="Нет доступных магазинов"
-          description="Магазин появится здесь, когда администратор платформы назначит вас владельцем."
-        />
+        isPlatformAdmin ? (
+          <EmptyState
+            title="У этой учётной записи нет собственных магазинов"
+            description="Здесь показаны только магазины, где вы назначены владельцем или менеджером. Все магазины платформы — в разделе «Все магазины платформы»."
+            action={
+              <Button asChild>
+                <Link to="/admin/platform" data-testid="my-shops-open-platform">
+                  Все магазины платформы
+                </Link>
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            title="Нет доступных магазинов"
+            description="Магазин появится здесь, когда администратор платформы назначит вас владельцем."
+          />
+        )
       ) : visible.length === 0 ? (
         <EmptyState title="Ничего не найдено" description={`Нет магазинов по запросу «${query.trim()}».`} />
       ) : (
