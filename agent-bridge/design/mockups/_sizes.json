@@ -1,0 +1,62 @@
+{
+  "hub-desktop-1280": [
+    1280,
+    900
+  ],
+  "hub-mobile-390": [
+    390,
+    844
+  ],
+  "more-sheet-390": [
+    390,
+    844
+  ],
+  "savebar-states": [
+    1280,
+    700
+  ],
+  "builder-desktop-1280": [
+    1280,
+    1500
+  ],
+  "builder-mobile-390": [
+    390,
+    1500
+  ],
+  "products-mobile-390": [
+    390,
+    844
+  ],
+  "product-form-mobile-390": [
+    390,
+    1300
+  ],
+  "storefront-warehouse-390": [
+    810,
+    844
+  ],
+  "warehouses-admin-1280": [
+    1040,
+    760
+  ],
+  "warehouses-admin-390": [
+    390,
+    1300
+  ],
+  "warehouses-stock-390": [
+    800,
+    860
+  ],
+  "my-shops-1280": [
+    1280,
+    760
+  ],
+  "my-shops-390": [
+    390,
+    1000
+  ],
+  "login-390": [
+    390,
+    760
+  ]
+}
