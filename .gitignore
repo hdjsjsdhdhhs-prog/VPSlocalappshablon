@@ -27,3 +27,15 @@ supabase/.branches
 
 # E2E runtime artifacts (contain generated local test credentials)
 e2e/.auth
+
+# Office lock files created by an open document
+~$*
+
+# agent-bridge: runtime state and regenerable artefacts (screenshots: pnpm ui:shots / pnpm ui:audit)
+agent-bridge/DONE
+agent-bridge/STOP
+agent-bridge/PROGRESS.md
+agent-bridge/reports/shots/
+agent-bridge/design/_scratch/
+agent-bridge-multi/STOP
+agent-bridge-multi/DONE
