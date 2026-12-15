@@ -3,18 +3,13 @@
 // pnpm bridge:wait --role executor|orchestrator [--timeout <sec, default 540>] [--interval <sec, default 5>]
 //   Polls until it is your turn (exit 0), the human is needed (exit 4) or the timeout passes (exit 3: call it again).
 // Read-only: it never writes to the mailbox, Git or the VPS.
-import { type Role, doneRequested, formatAction, formatProgress, nextAction, readProgress, scanBridge, stopRequested } from './lib/agent-bridge.ts';
+import { type Role, currentAction, doneRequested, formatAction, formatNextStep, formatProgress, nextAction, readProgress, scanBridge, stopRequested } from './lib/agent-bridge.ts';
 import { fail, hasFlag, log, parseArgs, run } from './lib/cli.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function snapshot(role: Role, json: boolean) {
-  const { threads, ignored } = scanBridge();
-  const action = stopRequested()
-    ? { turn: 'human' as const, taskId: null, read: [], write: null, reason: 'Владелец создал agent-bridge/STOP: остановиться и сообщить ему.' }
-    : doneRequested()
-      ? { turn: 'human' as const, taskId: null, read: [], write: null, reason: 'Все цели выполнены (agent-bridge/DONE): orchestrator выдаёт владельцу итог и очередь «нужно от вас», executor останавливается.' }
-      : nextAction(threads);
+  const { action, ignored } = currentAction();
   // The executor's running notes never change the turn; they are shown to the orchestrator that waits for the executor
   // ("is it silent or busy?") and to a restarted executor session ("what did my previous session already do?").
   const progress = action.turn === 'executor' ? readProgress() : null;
@@ -23,6 +18,7 @@ function snapshot(role: Role, json: boolean) {
     console.log(formatAction(action, role));
     if (progress) console.log(formatProgress(progress, role === 'executor'));
     for (const i of ignored) log.warn(`проигнорирован: ${i}`);
+    console.log(formatNextStep(action, role));
   }
   return action.turn === role ? 0 : action.turn === 'human' ? 4 : 3;
 }

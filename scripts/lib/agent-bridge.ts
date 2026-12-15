@@ -198,6 +198,48 @@ export function nextAction(threads: TaskThread[]): NextAction {
   };
 }
 
+/** Whose turn it is right now, including the owner's `STOP` / `DONE` files (shared by the CLI and the Stop hook). */
+export function currentAction(root = BRIDGE_DIR): { action: NextAction; ignored: string[] } {
+  const { threads, ignored } = scanBridge(root);
+  if (stopRequested(root)) {
+    return { ignored, action: { turn: 'human', taskId: null, read: [], write: null, reason: 'Владелец создал agent-bridge/STOP: остановиться и сообщить ему.' } };
+  }
+  if (doneRequested(root)) {
+    return {
+      ignored,
+      action: {
+        turn: 'human',
+        taskId: null,
+        read: [],
+        write: null,
+        reason: 'Все цели выполнены (agent-bridge/DONE): orchestrator выдаёт владельцу итог и очередь «нужно от вас», executor останавливается.',
+      },
+    };
+  }
+  return { ignored, action: nextAction(threads) };
+}
+
+/** The one command that ends every agent turn. 600 s of a tool timeout; Claude Code's Bash tool takes milliseconds (600000). */
+export const waitCommand = (role: Role) => `pnpm bridge:wait --role ${role}`;
+
+/**
+ * The last lines of `bridge:status`/`bridge:wait`: the agent reads them right where it decides "stop or go on", so they say
+ * it in an order, not a hint. Exit code 3 of `bridge:wait` (timeout) is not an error: the other side is just still working.
+ */
+export function formatNextStep(a: NextAction, role: Role): string {
+  if (a.turn === 'human') {
+    return 'ДАЛЬШЕ: цикл окончен — здесь (и только здесь) можно писать владельцу: коротко, что произошло (STOP / DONE с итогом / escalate).';
+  }
+  if (a.turn === role) {
+    return `ДАЛЬШЕ: работайте по циклу роли до конца. Записав свой файл — В ТОМ ЖЕ ХОДЕ, без сообщения владельцу, вызовите \`${waitCommand(role)}\`. Закончить ход чатом нельзя.`;
+  }
+  return [
+    `ДАЛЬШЕ БЕЗ ОСТАНОВКИ: немедленно вызовите \`${waitCommand(role)}\` (таймаут инструмента 600 с; в Claude Code Bash — timeout: 600000 мс).`,
+    'Код выхода 3 — не ошибка, а «сторона ещё работает»: вызовите команду снова. Владельцу не пишите и «на приём» его не просите:',
+    'команду вызываете вы сами. Остановка — только при коде 4 (STOP / DONE / escalate) или после 6 таймаутов подряд без пульса.',
+  ].join('\n');
+}
+
 export function formatAction(a: NextAction, role: Role): string {
   const mine = a.turn === role;
   const head = mine ? `ВАШ ХОД (${role})` : a.turn === 'human' ? 'ХОД ВЛАДЕЛЬЦА — агентам остановиться и сообщить ему' : `НЕ ВАШ ХОД — сейчас ${a.turn}`;
