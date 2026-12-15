@@ -10,30 +10,31 @@ import {
 } from '@phosphor-icons/react';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { EmptyState, ErrorState, ProductGridSkeleton, StaleDataNotice } from '@/components/state-views';
+import { EmptyState, ErrorState, StaleDataNotice } from '@/components/state-views';
 import { Button } from '@/components/ui/button';
-import { publicImageUrl } from '@/lib/supabase';
-import { CategoryTiles } from '../components/CategoryTiles';
+import { CatalogGrid, CatalogSkeleton } from '../components/CatalogGrid';
+import { CategoryPicker, CategoryPickerSkeleton } from '../components/CategoryPicker';
 import type { ProductDetail } from '../api';
-import { ProductCard } from '../components/ProductCard';
 import { QuickAddSheet } from '../components/QuickAddSheet';
 import { SearchBox } from '../components/SearchBox';
-import { ShopLogo } from '../components/ShopLogo';
-import { TelegramChannelButton } from '../components/TelegramChannelButton';
+import { ShopHeader } from '../components/ShopHeader';
 import { useCategories, useProducts } from '../hooks';
 import { useShop } from '../shop-context';
+import { emptyAtWarehouseText } from '../warehouses/empty-text';
+import { useStorefrontWarehouse } from '../warehouses/warehouse-context';
+import { WarehouseSwitcher } from '../warehouses/WarehouseSwitcher';
 
 function InfoRow({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   if (!value) return null;
   return (
-    <div className="flex gap-3">
-      <span aria-hidden className="mt-0.5 text-primary [&_svg]:size-5">
+    // A group of a definition list: `dt` and `dd` are the direct children of this `div`, which is a direct child of the `dl`. The grid
+    // keeps the old picture: the icon column, then the label over the value (the icon spans both rows, as the old flex row did).
+    <div className="grid grid-cols-[auto_1fr] gap-x-3">
+      <span aria-hidden className="row-span-2 mt-0.5 text-primary [&_svg]:size-5">
         {icon}
       </span>
-      <div>
-        <dt className="text-xs text-muted-foreground">{label}</dt>
-        <dd className="text-sm">{value}</dd>
-      </div>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-sm">{value}</dd>
     </div>
   );
 }
@@ -45,12 +46,12 @@ function InfoRow({ icon, label, value }: { icon: ReactNode; label: string; value
  */
 export function HomePage() {
   const shop = useShop();
+  const { warehouse, canSwitch } = useStorefrontWarehouse();
   const [params, setParams] = useSearchParams();
   const categorySlug = params.get('category');
   const search = params.get('q') ?? '';
   const showCategories = shop.settings.showCategories;
   const categories = useCategories(shop.id);
-  const cover = publicImageUrl(shop.coverPath);
   const info = shop.info;
   // The channel link lives in the header, so it alone does not make the "О магазине" block appear.
   const hasInfo =
@@ -101,55 +102,24 @@ export function HomePage() {
 
   return (
     <main className="space-y-6 pb-6">
-      <header className="relative">
-        {cover && (
-          <div aria-hidden className="relative h-40 overflow-hidden sm:h-52">
-            <img src={cover} alt="" className="size-full object-cover" />
-            {/* The cover melts into the scene so the brand panel can sit on it. */}
-            <div className="absolute inset-0 bg-linear-to-b from-transparent from-35% to-background" />
-          </div>
-        )}
-        {/* Brand panel: real glass over the cover (or over the scene light when there is no cover). */}
-        <div className={cover ? 'relative -mt-16 px-4' : 'px-4 pt-5'}>
-          <div className="glass-panel rounded-2xl p-4">
-            <div className="flex items-center gap-3.5 sm:gap-4">
-              <ShopLogo
-                name={shop.name}
-                path={shop.logoPath}
-                className="size-16 shrink-0 rounded-2xl shadow-(--glass-shadow) ring-1 ring-(--glass-edge-strong) max-[359px]:size-14 sm:size-20"
-              />
-              {/* Title + channel link stack next to the logo; without a link the title stays centred on it.
-                  Benzin is a wide display face (~0.67 em per letter): the size follows the viewport so that a
-                  one-word name still fits the column on a 320 px phone, and is capped on wide screens.
-                  Every bound is 80 % of the previous clamp(1.25rem, 6.4vw, 2rem). */}
-              <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
-                <h1 className="font-brand line-clamp-2 max-w-full text-[clamp(1rem,5.12vw,1.6rem)] leading-[1.1] font-semibold text-balance break-words" data-testid="shop-title">
-                  {shop.name}
-                </h1>
-                <TelegramChannelButton url={info.telegramChannelUrl} label={info.telegramChannelLabel} />
-              </div>
-            </div>
-            {shop.description && (
-              <p className="mt-3 text-sm leading-relaxed text-pretty break-words text-muted-foreground">{shop.description}</p>
-            )}
-          </div>
-        </div>
-      </header>
+      <ShopHeader shop={shop} />
 
       {/* Search and category tiles form one filter block: the same 12 px rhythm as the gap between tiles
           (no visible "Категории" heading — the tile list is labelled for assistive tech instead). */}
       <div className="space-y-3">
         <div className="px-4">
+          <WarehouseSwitcher />
           <SearchBox value={search} onChange={onSearch} />
         </div>
 
         {showCategories &&
           (categories.isPending ? (
-            <ProductGridSkeleton count={4} />
+            <CategoryPickerSkeleton style={shop.appearance.categories} />
           ) : categories.isError && !categories.data ? (
             <ErrorState onRetry={() => void categories.refetch()} />
           ) : (
-            <CategoryTiles
+            <CategoryPicker
+              style={shop.appearance.categories}
               categories={categories.data}
               selected={category?.slug ?? null}
               onSelect={(slug) => update({ category: slug })}
@@ -160,13 +130,13 @@ export function HomePage() {
       <section aria-labelledby="products-title" aria-busy={products.isFetching} className="space-y-3">
         <div className="flex min-h-10 items-center justify-between gap-3 px-4">
           <h2 id="products-title" className="flex min-w-0 items-center gap-2.5 text-xl font-semibold tracking-tight" data-testid="products-title">
-            <span aria-hidden className="h-5 w-1 shrink-0 rounded-full bg-primary shadow-[0_0_10px_var(--glass-accent-glow)]" />
+            <span aria-hidden className="h-5 w-1 shrink-0 rounded-(--sf-radius-pill) bg-primary shadow-[0_0_10px_var(--glass-accent-glow)]" />
             <span className="truncate">{listTitle}</span>
           </h2>
           {category && (
             <button
               type="button"
-              className="glass-panel glass-transition glass-press inline-flex h-10 shrink-0 items-center rounded-full px-4 text-sm font-medium text-primary hover:border-(--glass-accent-edge)"
+              className="glass-panel glass-transition glass-press inline-flex h-10 shrink-0 items-center rounded-(--sf-radius-pill) px-4 text-sm font-medium text-primary hover:border-(--glass-accent-edge)"
               onClick={() => update({ category: null })}
             >
               Все товары
@@ -177,7 +147,7 @@ export function HomePage() {
         {products.isError && products.data && <StaleDataNotice onRetry={() => void products.refetch()} />}
 
         {products.isPending || waitingForCategory ? (
-          <ProductGridSkeleton count={4} />
+          <CatalogSkeleton style={shop.appearance.catalog} />
         ) : products.isError && !products.data ? (
           <ErrorState onRetry={() => void products.refetch()} />
         ) : items.length === 0 ? (
@@ -196,7 +166,13 @@ export function HomePage() {
             <EmptyState
               icon={<PackageIcon />}
               title={category ? `В категории «${category.name}» сейчас нет товаров в наличии` : 'Сейчас нет товаров в наличии'}
-              description={category ? 'Загляните позже или выберите другую категорию.' : 'Загляните позже.'}
+              description={
+                warehouse && canSwitch
+                  ? emptyAtWarehouseText(warehouse.name, !!category)
+                  : category
+                    ? 'Загляните позже или выберите другую категорию.'
+                    : 'Загляните позже.'
+              }
               action={
                 category && (
                   <Button variant="outline" onClick={() => update({ category: null })}>
@@ -208,11 +184,7 @@ export function HomePage() {
           )
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-3 px-4 sm:grid-cols-3 lg:grid-cols-4" data-testid="product-grid">
-              {items.map((p) => (
-                <ProductCard key={p.id} product={p} slug={shop.slug} currency={shop.currency} onAddToCart={openQuickAdd} />
-              ))}
-            </div>
+            <CatalogGrid style={shop.appearance.catalog} items={items} slug={shop.slug} currency={shop.currency} onAddToCart={openQuickAdd} />
             {products.hasNextPage && (
               <div className="px-4">
                 <Button
@@ -230,7 +202,7 @@ export function HomePage() {
       </section>
 
       {hasInfo && (
-        <section aria-labelledby="info-title" className="glass-panel mx-4 space-y-3 rounded-2xl p-4">
+        <section aria-labelledby="info-title" className="glass-panel mx-4 space-y-3 rounded-(--sf-radius-panel) p-4">
           <h2 id="info-title" className="font-semibold">
             О магазине
           </h2>

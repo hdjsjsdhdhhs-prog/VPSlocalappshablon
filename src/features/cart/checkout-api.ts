@@ -1,3 +1,4 @@
+import { parseOrderWarehouse } from '@/domain/warehouses';
 import { functionsUrl } from '@/lib/supabase';
 import { env } from '@/lib/env';
 import type { CartLine } from './cart-store';
@@ -35,6 +36,9 @@ export interface OrderDto {
   is_test: boolean;
   created_at: string;
   items: OrderItemDto[];
+  /** Only an order placed at a warehouse has these two (order_to_json): the id and the SNAPSHOT of the name and address at that moment. */
+  warehouse_id?: string | null;
+  warehouse?: { name: string; address: string | null } | null;
 }
 
 export class ApiError extends Error {
@@ -76,6 +80,8 @@ export interface CheckoutInput {
   expectedTotalMinor: number;
   fulfillment: CheckoutFulfillment;
   comment: string;
+  /** The warehouse the buyer shops at; absent / null for a shop without the option (then the body has no such key at all). */
+  warehouseId?: string | null;
 }
 
 export function submitCheckout(initData: string, input: CheckoutInput) {
@@ -87,7 +93,19 @@ export function submitCheckout(initData: string, input: CheckoutInput) {
     items: input.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
     fulfillment: input.fulfillment,
     comment: input.comment,
+    // Last, and only when there is one: the body of a shop without the option stays what it always was.
+    ...(input.warehouseId ? { warehouseId: input.warehouseId } : {}),
   });
+}
+
+/**
+ * «Склад: <название>» (+ the address after `separator`) for an order placed at a warehouse, from the SNAPSHOT in the order itself
+ * (never the live warehouse), or null for an order without one. The screen after the checkout and the order card share it.
+ */
+export function orderWarehouseLine(order: unknown, separator: ', ' | ' · '): string | null {
+  const warehouse = parseOrderWarehouse(order);
+  if (!warehouse) return null;
+  return `Склад: ${warehouse.name}${warehouse.address ? `${separator}${warehouse.address}` : ''}`;
 }
 
 export function fetchMyOrders(initData: string, shopSlug: string) {
@@ -106,14 +124,17 @@ export function checkoutKeyFor(
   shopId: string,
   lines: readonly CartLine[],
   order: Pick<CheckoutInput, 'fulfillment' | 'comment'>,
+  warehouseId?: string | null,
 ): string {
-  // Must cover everything the server hashes (items + fulfillment + comment), otherwise a retry with an edited
-  // address/comment would reuse the key and be rejected as idempotency_conflict.
+  // Must cover everything the server hashes (items + fulfillment + comment + the warehouse when named), otherwise a retry with an
+  // edited address/comment/warehouse would reuse the key and be rejected as idempotency_conflict.
   const fingerprint = JSON.stringify([
     [...lines].map((l) => `${l.variantId}:${l.quantity}`).sort(),
     order.fulfillment.method,
     order.fulfillment.method === 'delivery' ? order.fulfillment.address.trim() : null,
     order.comment.trim(),
+    // Last and only when named: without a warehouse the fingerprint, and so the stored key, is the old one.
+    ...(warehouseId ? [warehouseId] : []),
   ]);
   const storageKey = `tma-checkout-key:${shopId}`;
   try {

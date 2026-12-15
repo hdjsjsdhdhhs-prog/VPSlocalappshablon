@@ -79,6 +79,28 @@ export const shopSettingsSchema = z.strictObject({
   showCategories: z.boolean().default(true),
 });
 
+export type ShopSettings = z.output<typeof shopSettingsSchema>;
+
+const SETTINGS_FLAG_KEYS = Object.keys(shopSettingsSchema.shape) as Array<keyof ShopSettings>;
+
+/**
+ * Reads a stored `shops.settings` value for the storefront and the admin. Unlike `shopSettingsSchema` (strict, the input
+ * of the seeder) it is tolerant: only the known flags are taken, extra keys (`appearance`, anything a newer build writes)
+ * are ignored, and a flag of the wrong type falls back to its default on its own instead of resetting all of them.
+ * Not an object → the defaults.
+ */
+export function parseShopSettings(value: unknown): ShopSettings {
+  const stored = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const defaults = shopSettingsSchema.parse({});
+  const result: ShopSettings = { ...defaults };
+  for (const key of SETTINGS_FLAG_KEYS) {
+    if (!(key in stored)) continue;
+    const one = shopSettingsSchema.safeParse({ [key]: stored[key] });
+    if (one.success) result[key] = one.data[key];
+  }
+  return result;
+}
+
 /** How a buyer receives the order. At least one method must stay enabled for checkout to work. */
 export const fulfillmentConfigSchema = z.strictObject({
   delivery: z.boolean().default(true),

@@ -26,7 +26,7 @@ const tmpRoot = mkdtempSync(join(tmpdir(), 'migration-integrity-'));
 afterAll(() => rmSync(tmpRoot, { recursive: true, force: true }));
 let n = 0;
 type Eol = 'as-is' | 'lf' | 'crlf';
-/** Copy the 22 real migrations into a fresh directory, optionally with all line endings forced to LF or CRLF. */
+/** Copy the real (reviewed) migrations into a fresh directory, optionally with all line endings forced to LF or CRLF. */
 function copyMigrations(eol: Eol = 'as-is'): string {
   const dir = join(tmpRoot, `m${n++}`);
   mkdirSync(dir);
@@ -50,12 +50,12 @@ const check = (dir: string, manifest?: readonly MigrationIntegrityEntry[]) => ()
 const differs = (file: string) => new RegExp(`content differs from the approved SHA-256 in 1 file\\(s\\):\\n  ${file}: approved [0-9a-f]{64}, actual [0-9a-f]{64}$`);
 
 describe('integrity manifest', () => {
-  it('has exactly one well-formed SHA-256 per reviewed migration, in the gate manifest order (11 + 5 + 4 + 1 + 1 = 22)', () => {
-    expect(MIGRATION_INTEGRITY_MANIFEST).toHaveLength(22);
+  it('has exactly one well-formed SHA-256 per reviewed migration, in the gate manifest order (11 + 5 + 4 + 1 + 1 + 1 + 1 + 1 = 25)', () => {
+    expect(MIGRATION_INTEGRITY_MANIFEST).toHaveLength(25);
     expect(MIGRATION_INTEGRITY_MANIFEST.map((e) => e.file)).toEqual([...REVIEWED_MIGRATION_FILES]);
     expect(REVIEWED_MIGRATION_FILES).toEqual([...APPLIED_BASELINE_MIGRATION_FILES, ...MIGRATION_STAGES.flatMap((s) => s.files)]);
     for (const { file, sha256 } of MIGRATION_INTEGRITY_MANIFEST) expect(sha256, file).toMatch(/^[0-9a-f]{64}$/);
-    expect(new Set(MIGRATION_INTEGRITY_MANIFEST.map((e) => e.sha256)).size).toBe(22);
+    expect(new Set(MIGRATION_INTEGRITY_MANIFEST.map((e) => e.sha256)).size).toBe(25);
     expect(() => assertIntegrityManifestValid()).not.toThrow();
   });
 
@@ -76,7 +76,7 @@ describe('integrity manifest', () => {
     );
     expect(() => assertIntegrityManifestValid([...m, m[0]!])).toThrow(new RegExp(`lists ${BASE_FILE} twice`));
     expect(() => assertIntegrityManifestValid([m[1]!, m[0]!, ...m.slice(2)])).toThrow(/order differs/);
-    expect(() => assertIntegrityManifestValid([...m, null as unknown as MigrationIntegrityEntry])).toThrow(/entry 22 is malformed/);
+    expect(() => assertIntegrityManifestValid([...m, null as unknown as MigrationIntegrityEntry])).toThrow(/entry 25 is malformed/);
   });
 
   it('rejects malformed hash values', () => {
@@ -178,7 +178,8 @@ describe('assertMigrationIntegrity: rejected', () => {
       (s) => `\uFEFF${s}`,
     ];
     for (const [i, edit] of edits.entries()) {
-      const dir = copyMigrations();
+      // LF copy: the edits assume LF text, so the result does not depend on the checkout's autocrlf setting.
+      const dir = copyMigrations('lf');
       editText(dir, A_FILE, edit);
       expect(check(dir), `edit ${i}`).toThrow(differs(A_FILE));
     }
@@ -269,8 +270,8 @@ describe('CLI scripts (independent of the working directory)', () => {
       const r = run('check-migration-integrity.ts', [], cwd);
       expect(r.status, r.stderr).toBe(0);
       for (const { file, sha256 } of MIGRATION_INTEGRITY_MANIFEST) expect(r.stdout).toContain(`OK  ${sha256}  ${file}`);
-      expect(r.stdout).toContain('all 22 reviewed migration file(s)');
-      expect(r.stdout).toContain('(baseline 11, 3A 5, 3B 4, 4A 1, 4B 1)');
+      expect(r.stdout).toContain('all 25 reviewed migration file(s)');
+      expect(r.stdout).toContain('(baseline 11, 3A 5, 3B 4, 4A 1, 4B 1, 5A 1, 5B 1, 5C 1)');
     }
   });
 
@@ -288,11 +289,11 @@ describe('CLI scripts (independent of the working directory)', () => {
     expect(run('check-migration-integrity.ts', ['bogus'], elsewhere).status).toBe(1);
   });
 
-  it('a tampered checkout makes both CLIs exit non-zero before any plan (temporary copy of scripts + migrations)', () => {
-    // The scripts resolve supabase/migrations from their own location, so a copied tree checks its own copied files.
+  it('a tampered checkout makes the CLI exit non-zero (temporary copy of scripts + migrations)', () => {
+    // The script resolves supabase/migrations from its own location, so a copied tree checks its own copied files.
     const root = mkdtempSync(join(tmpRoot, 'repo-'));
     mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
-    for (const f of ['check-migration-integrity.ts', 'check-production-migration-plan.ts']) {
+    for (const f of ['check-migration-integrity.ts']) {
       writeFileSync(join(root, 'scripts', f), readFileSync(join(REPO, 'scripts', f)));
     }
     for (const f of ['migration-plan.ts', 'migration-integrity.ts', 'migration-integrity-manifest.ts']) {
@@ -304,38 +305,12 @@ describe('CLI scripts (independent of the working directory)', () => {
       const r = spawnSync(process.execPath, [tsx, join(root, 'scripts', script), ...args], { cwd: REPO, encoding: 'utf8' });
       return { status: r.status, stdout: r.stdout, stderr: r.stderr };
     };
-    const list = join(root, 'list.json');
-    writeFileSync(list, JSON.stringify({ migrations: REVIEWED_MIGRATION_FILES.map((f) => ({ local: f.slice(0, 14), remote: f.slice(0, 14), time: '' })) }));
-
     expect(runCopy('check-migration-integrity.ts').status).toBe(0); // intact copy passes
     editText(join(root, 'supabase', 'migrations'), B_FILE, (s) => `${s}-- tampered\n`);
     const integrity = runCopy('check-migration-integrity.ts');
     expect(integrity.status).toBe(1);
     expect(integrity.stderr).toMatch(new RegExp(differs(B_FILE).source.replace(/\$$/, '')));
     expect(integrity.stdout).toBe('');
-    const verify = runCopy('check-production-migration-plan.ts', ['verify-applied', list]);
-    expect(verify.status).toBe(1);
-    expect(verify.stdout).toBe('');
-    expect(verify.stderr).toContain(`${B_FILE}: approved`);
-    const plan = runCopy('check-production-migration-plan.ts', ['plan', list, list, '--expect-stages', '3A,3B,4A,4B']);
-    expect(plan.status).toBe(1);
-    expect(plan.stderr).toMatch(/content differs[\s\S]*Deployment stopped before any database change/);
-  });
-
-  it('check-production-migration-plan.ts runs the integrity check first, from any working directory', () => {
-    const list = join(elsewhere, 'list.json');
-    const dry = join(elsewhere, 'dry.json');
-    writeFileSync(list, JSON.stringify({ migrations: REVIEWED_MIGRATION_FILES.map((f) => ({ local: f.slice(0, 14), remote: f.slice(0, 14), time: '' })) }));
-    writeFileSync(dry, JSON.stringify({ upToDate: true, dryRun: true, migrations: [], seeds: [], roles: [] }));
-    const out = join(elsewhere, 'out.txt');
-    writeFileSync(out, '');
-    const plan = run('check-production-migration-plan.ts', ['plan', list, dry], elsewhere, { GITHUB_OUTPUT: out });
-    expect(plan.status, plan.stderr).toBe(0);
-    expect(plan.stdout).toMatch(/^Integrity: 22 reviewed migration file\(s\) match the approved SHA-256\.\nPlan: skip/);
-    expect(readFileSync(out, 'utf8')).toBe('mode=skip\nstages=\n');
-    const verify = run('check-production-migration-plan.ts', ['verify-applied', list], elsewhere);
-    expect(verify.status, verify.stderr).toBe(0);
-    expect(verify.stdout).toMatch(/^Integrity: 22 reviewed migration file\(s\) match the approved SHA-256\.\nVerified:/);
   });
 });
 
@@ -350,11 +325,328 @@ describe('stock status: Expand only, no Contract (3C) in this release', () => {
       .replace(/\s+/g, ' ')
       .toLowerCase();
 
-  it('the release has exactly the Expand stages 3A, 3B, 4A and 4B; no 3C stage and no migration after 4B', () => {
-    expect(MIGRATION_STAGES.map((s) => s.id)).toEqual(['3A', '3B', '4A', '4B']);
+  it('the release has exactly the Expand stages 3A, 3B, 4A, 4B, 5A, 5B and 5C; no 3C stage and no migration after 5C', () => {
+    expect(MIGRATION_STAGES.map((s) => s.id)).toEqual(['3A', '3B', '4A', '4B', '5A', '5B', '5C']);
     expect(MIGRATION_STAGES[1].files).toContain(STOCK_FILE);
     expect(readdirSync(DEFAULT_MIGRATIONS_DIR).sort()).toEqual([...REVIEWED_MIGRATION_FILES].sort());
-    expect(REVIEWED_MIGRATION_FILES.at(-1)).toBe('20261113090000_stage_4b_admin_discounts_broadcasts.sql');
+    expect(REVIEWED_MIGRATION_FILES.at(-1)).toBe('20261208090100_warehouses_orders.sql');
+  });
+
+  describe('5B (warehouses, part 1)', () => {
+    const file = MIGRATION_STAGES[5].files[0];
+    const sql = sqlOf(file);
+    const top = sql.replace(/\$\$[\s\S]*?\$\$/g, ' '); // statements outside function bodies
+    /** Lines of one function (from its `create or replace function` line to the closing `$$;`), CRLF-safe. */
+    const body = (migration: string, signature: string) => {
+      const text = readFileSync(join(DEFAULT_MIGRATIONS_DIR, migration), 'utf8').replace(/\r\n/g, '\n');
+      const start = text.indexOf(`create or replace function ${signature}`);
+      expect(start, `${signature} in ${migration}`).toBeGreaterThanOrEqual(0);
+      return text.slice(start, text.indexOf('\n$$;', start) + 4).split('\n');
+    };
+
+    it('is Expand: nothing dropped except the one CHECK it widens, existing tables only gain nullable / defaulted columns', () => {
+      expect([...top.matchAll(/\bdrop ([a-z]+ [a-z_.]+)/g)].map((m) => m[1])).toEqual(['constraint inventory_movements_reason_check']);
+      const alters = [...top.matchAll(/alter table ([a-z_.]+) ([^;]+);/g)].map((m) => ({ table: m[1]!, body: m[2]! }));
+      expect(alters.map((a) => a.table)).toEqual([
+        'public.shops',
+        'public.inventory_movements',
+        'public.inventory_movements',
+        'public.inventory_movements',
+        'public.shop_warehouses',
+        'public.variant_warehouse_stock',
+      ]);
+      expect(alters[0]!.body).toBe('add column multi_warehouse boolean not null default false');
+      expect(alters[1]!.body).toBe('add column warehouse_id uuid references public.shop_warehouses (id) on delete set null');
+      expect(alters[3]!.body).toMatch(/^add constraint inventory_movements_reason_check check \(reason in \('checkout', 'cancel_restore', 'admin_set', 'seed',/);
+      for (const reason of ['admin_add', 'transfer_out', 'transfer_in', 'warehouse_seed', 'warehouse_collapse']) expect(alters[3]!.body).toContain(`'${reason}'`);
+      expect(alters[4]!.body).toBe('enable row level security');
+      expect(alters[5]!.body).toBe('enable row level security');
+    });
+
+    it('the flag is written only through admin_set_multi_warehouse: no UPDATE grant of any kind on shops', () => {
+      expect(top).not.toMatch(/grant [^;]*\bupdate\b[^;]*on (table )?public\.shops\b/);
+      expect(top).not.toMatch(/grant [^;]*on (table )?public\.shops\b/);
+    });
+
+    it('clients never get INSERT / UPDATE / DELETE on the new tables; anon never gets the number', () => {
+      const grants = [...top.matchAll(/grant ([^;]+) on public\.(shop_warehouses|variant_warehouse_stock) to ([^;]+);/g)].map((m) => `${m[1]} on ${m[2]} to ${m[3]}`);
+      expect(grants).toEqual([
+        'all on shop_warehouses to service_role',
+        'all on variant_warehouse_stock to service_role',
+        'select (id, shop_id, name, address, description, sort_order, is_active) on shop_warehouses to anon, authenticated',
+        'select (variant_id, warehouse_id, shop_id, stock_status) on variant_warehouse_stock to anon, authenticated',
+      ]);
+      expect(top).toContain('revoke all on public.shop_warehouses from public, anon, authenticated;');
+      expect(top).toContain('revoke all on public.variant_warehouse_stock from public, anon, authenticated;');
+      expect(top).not.toMatch(/grant [^;]*quantity/);
+    });
+
+    it('stock_status of the per-warehouse row has the thresholds of product_variants (3B)', () => {
+      const threshold = "case when quantity <= 0 then 'out_of_stock' when quantity <= 2 then 'low_stock' else 'in_stock' end";
+      expect(top).toContain(threshold);
+      expect(sqlOf(STOCK_FILE).replace(/stock_quantity/g, 'quantity')).toContain(threshold);
+    });
+
+    it('every new public function: no EXECUTE for anon, authenticated + service_role only, membership checked inside', () => {
+      const created = [...new Set([...top.matchAll(/create or replace function (public\.[a-z0-9_]+)\(/g)].map((m) => m[1]!))].sort();
+      expect(created).toEqual([
+        'public.admin_add_variant_warehouse_stock',
+        'public.admin_delete_warehouse',
+        'public.admin_reorder_warehouses',
+        'public.admin_set_multi_warehouse',
+        'public.admin_set_variant_stock',
+        'public.admin_set_variant_warehouse_stock',
+        'public.admin_set_warehouse_active',
+        'public.admin_transfer_variant_stock',
+        'public.admin_upsert_warehouse',
+        'public.admin_variant_warehouse_stock',
+      ]);
+      for (const fn of created) {
+        expect(top, fn).toMatch(new RegExp(`revoke all on function ${fn.replace('.', '\\.')}\\([^)]*\\) from public, anon, authenticated;`));
+        expect(top, fn).toMatch(new RegExp(`grant execute on function ${fn.replace('.', '\\.')}\\([^)]*\\) to authenticated, service_role;`));
+      }
+      expect(sql.match(/public\.is_shop_member\(/g)!.length).toBeGreaterThanOrEqual(created.length);
+      // Private helpers are never granted.
+      expect(top).not.toMatch(/grant [^;]*on function private\./);
+    });
+
+    it('shop_delete_begin equals its 5A definition plus the two deletes of the new tables, in the intended place', () => {
+      const before = body('20261202090000_platform_shop_marks.sql', 'private.shop_delete_begin(');
+      const after = body(file, 'private.shop_delete_begin(');
+      expect(after.filter((line) => !before.includes(line))).toEqual([
+        '  delete from public.variant_warehouse_stock where shop_id = p_shop.id;',
+        '  delete from public.shop_warehouses where shop_id = p_shop.id;',
+      ]);
+      expect(before.filter((line) => !after.includes(line))).toEqual([]);
+      expect(after).toHaveLength(before.length + 2);
+      // After the orders and the journal, before the variants.
+      const at = (needle: string) => after.findIndex((l) => l.includes(needle));
+      expect(at('delete from public.orders')).toBeLessThan(at('delete from public.variant_warehouse_stock'));
+      expect(at('delete from public.inventory_movements')).toBeLessThan(at('delete from public.variant_warehouse_stock'));
+      expect(at('delete from public.variant_warehouse_stock')).toBeLessThan(at('delete from public.shop_warehouses'));
+      expect(at('delete from public.shop_warehouses')).toBeLessThan(at('delete from public.product_variants'));
+    });
+
+    it('admin_set_variant_stock equals its 20261014090200 definition plus the use_warehouses branch', () => {
+      const before = body('20261014090200_order_functions.sql', 'public.admin_set_variant_stock(');
+      const after = body(file, 'public.admin_set_variant_stock(');
+      expect(after.filter((line) => !before.includes(line))).toEqual([
+        '  if exists (select 1 from public.shops s where s.id = v_variant.shop_id and s.multi_warehouse) then',
+        "    raise exception 'use_warehouses' using errcode = 'P0001';",
+      ]);
+      expect(before.filter((line) => !after.includes(line))).toEqual([]);
+      expect(after).toHaveLength(before.length + 4);
+      // The branch stands after the membership check: a stranger never learns the flag.
+      const text = after.join('\n');
+      expect(text.indexOf('is_shop_member')).toBeLessThan(text.indexOf('use_warehouses'));
+    });
+  });
+
+  describe('5C (warehouses, part 2: orders)', () => {
+    const file = MIGRATION_STAGES[6].files[0];
+    const sql = sqlOf(file);
+    const top = sql.replace(/\$\$[\s\S]*?\$\$/g, ' '); // statements outside function bodies
+    /** Trimmed lines of one function (from its `create or replace function` line to the closing `$$;`), CRLF-safe. */
+    const body = (migration: string, head: string) => {
+      const text = readFileSync(join(DEFAULT_MIGRATIONS_DIR, migration), 'utf8').replace(/\r\n/g, '\n');
+      const start = text.indexOf(`create or replace function ${head}`);
+      expect(start, `${head} in ${migration}`).toBeGreaterThanOrEqual(0);
+      return text
+        .slice(start, text.indexOf('\n$$;', start) + 4)
+        .split('\n')
+        .map((l) => l.trim());
+    };
+    const STAGE_4B = MIGRATION_STAGES[3].files[0];
+    /** What changed against the previous definition: lines that disappeared, lines that are new, and the old lines in order. */
+    const compare = (before: string[], after: string[]) => {
+      const afterSet = new Set(after);
+      const beforeSet = new Set(before);
+      const kept = before.filter((l) => afterSet.has(l));
+      let at = 0;
+      for (const line of after) if (at < kept.length && line === kept[at]) at += 1;
+      return {
+        removed: before.filter((l) => !afterSet.has(l)),
+        added: after.filter((l) => !beforeSet.has(l)),
+        /** Every old line that is still there keeps its place (the new lines are only inserted between them). */
+        inOrder: at === kept.length,
+      };
+    };
+
+    it('the only change of an existing table: one ALTER (four clauses) and one index; nothing granted to a client; one old function dropped', () => {
+      expect([...top.matchAll(/\bdrop (function public\.[a-z_0-9]+\([^)]*\))/g)].map((m) => m[1])).toEqual([
+        'function public.create_order_v2(text, bigint, jsonb, jsonb, uuid, text, text, text, text, text, bigint)',
+      ]);
+      expect([...top.matchAll(/\bdrop /g)]).toHaveLength(1);
+      const alters = [...top.matchAll(/alter table ([a-z_.]+)\s+([^;]+);/g)].map((m) => ({ table: m[1]!, body: m[2]!.replace(/\s+/g, ' ') }));
+      expect(alters.map((a) => a.table)).toEqual(['public.orders']);
+      expect(alters[0]!.body).toBe(
+        'add column warehouse_id uuid, add column warehouse_snapshot jsonb, add constraint orders_warehouse_fkey foreign key (shop_id, warehouse_id) references public.shop_warehouses (shop_id, id) on delete restrict, add constraint orders_warehouse_snapshot_check check (warehouse_snapshot is null or warehouse_id is not null)',
+      );
+      expect([...top.matchAll(/create (?:unique )?index ([a-z_]+) on ([^;]+);/g)].map((m) => `${m[1]} on ${m[2]}`)).toEqual([
+        'orders_warehouse_idx on public.orders (shop_id, warehouse_id) where warehouse_id is not null',
+      ]);
+      // No grant of any column of orders (they are written only by create_order_v2), no policy, no new table.
+      expect(top).not.toMatch(/\bgrant [^;]*on (table )?public\.orders\b/);
+      expect(top).not.toMatch(/create (or replace )?(policy|table)|drop policy/);
+    });
+
+    it('create_order_v2: 12 arguments (the warehouse last, default null), service_role only; the other new functions are private', () => {
+      const created = [...top.matchAll(/create or replace function (public\.[a-z0-9_]+)\(/g)].map((m) => m[1]!).sort();
+      expect(created).toEqual([
+        'public.admin_delete_warehouse',
+        'public.admin_set_order_status',
+        'public.create_order_v2',
+        'public.order_to_json',
+        'public.platform_create_demo_shop',
+      ]);
+      expect(sql).toContain('p_expected_total_minor bigint, p_warehouse_id uuid default null )');
+      const signature = 'public.create_order_v2(text, bigint, jsonb, jsonb, uuid, text, text, text, text, text, bigint, uuid)';
+      expect(sql).toContain(`revoke all on function ${signature} from public, anon, authenticated;`);
+      expect(sql).toContain(`grant execute on function ${signature} to service_role;`);
+      // Nothing else is (re)granted: create or replace keeps the privileges of the functions that already existed.
+      expect(top).not.toMatch(/\bgrant [^;]*\b(anon|authenticated)\b/);
+      for (const helper of ['shop_open_warehouse_orders(uuid)', 'warehouse_has_orders(uuid)', 'order_restore_warehouse(uuid, uuid)']) {
+        expect(top).toContain(`revoke all on function private.${helper} from public, anon, authenticated;`);
+      }
+      expect(top).not.toMatch(/grant [^;]*on function private\./);
+    });
+
+    it('admin_delete_warehouse equals its 5B definition plus ONE line: the lock on the stock rows, before they are looked at', () => {
+      const before = body('20261208090000_warehouses_core.sql', 'public.admin_delete_warehouse(');
+      const after = body(file, 'public.admin_delete_warehouse(');
+      const { removed, added, inOrder } = compare(before, after);
+      expect(removed).toEqual([]);
+      expect(added).toEqual(['perform 1 from public.variant_warehouse_stock s where s.warehouse_id = p_warehouse_id order by s.variant_id for update;']);
+      expect(inOrder).toBe(true);
+      expect(after).toHaveLength(before.length + 1);
+      const text = after.join('\n');
+      expect(text.indexOf('where w.id = p_warehouse_id for update;')).toBeLessThan(text.indexOf('order by s.variant_id for update;'));
+      expect(text.indexOf('order by s.variant_id for update;')).toBeLessThan(text.indexOf('s.quantity > 0'));
+    });
+
+    it('create_order_v2 equals its 4B definition plus the warehouse branches', () => {
+      const { removed, inOrder } = compare(body(STAGE_4B, 'public.create_order_v2('), body(file, 'public.create_order_v2('));
+      expect(removed).toEqual([
+        'p_expected_total_minor bigint',
+        'status, currency, total_minor, idempotency_key, request_hash, stock_state, is_test',
+        "'new', v_shop.currency, v_total, p_idempotency_key, p_request_hash, 'deducted', false",
+        'insert into public.inventory_movements (shop_id, variant_id, order_id, delta, reason, operation_key)',
+        "'checkout:' || v_order_id::text || ':' || v_row.variant_id::text);",
+      ]);
+      // Every old line is still there, in the same order.
+      expect(inOrder).toBe(true);
+      // Without the option the new block is skipped and p_warehouse_id is ignored: the guard is `if v_multi`, read AFTER the variant locks.
+      const text = body(file, 'public.create_order_v2(').join('\n');
+      expect(text.indexOf('for update of v;')).toBeLessThan(text.indexOf('select s.multi_warehouse into v_multi'));
+      expect(text.indexOf("raise exception 'warehouse_required'")).toBeLessThan(text.indexOf("raise exception 'warehouse_unavailable'"));
+      // The idempotent replay is answered BEFORE the warehouse is looked at (a later disabled warehouse never fails a repeat).
+      expect(text.indexOf("'replayed', true")).toBeLessThan(text.indexOf('warehouse_unavailable'));
+    });
+
+    it('order_to_json adds ONE line: the warehouse keys, only when the order has a warehouse', () => {
+      const { removed, added } = compare(body(STAGE_4B, 'public.order_to_json('), body(file, 'public.order_to_json('));
+      expect(removed).toEqual([]);
+      expect(added).toEqual([
+        "|| case when o.warehouse_id is not null then jsonb_build_object('warehouse_id', o.warehouse_id, 'warehouse', o.warehouse_snapshot) else '{}'::jsonb end",
+      ]);
+    });
+
+    it('admin_set_order_status and cancel_open_test_orders: the old restore stays, the warehouse restore is a branch', () => {
+      const cases = [
+        {
+          from: '20261014090200_order_functions.sql',
+          head: 'public.admin_set_order_status(',
+          removed: [
+            'insert into public.inventory_movements (shop_id, variant_id, order_id, delta, reason, operation_key, actor_user_id)',
+            "'cancel:' || v_order.id::text || ':' || v_item.id::text, (select auth.uid()))",
+          ],
+        },
+        {
+          from: '20261030090000_owner_change_security.sql',
+          head: 'private.cancel_open_test_orders(',
+          removed: [
+            'select o.id, o.stock_state from public.orders o',
+            'insert into public.inventory_movements (shop_id, variant_id, order_id, delta, reason, operation_key, actor_user_id)',
+            "'cancel:' || v_order.id::text || ':' || v_item.id::text, p_actor)",
+          ],
+        },
+      ];
+      for (const c of cases) {
+        const { removed, inOrder } = compare(body(c.from, c.head), body(file, c.head));
+        expect(removed, c.head).toEqual(c.removed);
+        expect(inOrder, c.head).toBe(true);
+        const text = body(file, c.head).join('\n');
+        // The variants are locked first, then the target is read; the old UPDATE of the total stays as the `else` of the branch.
+        expect(text.indexOf('order by v.id for update;'), c.head).toBeLessThan(text.indexOf('v_target := private.order_restore_warehouse('));
+        const branch = text.indexOf('if v_target is not null then');
+        const otherwise = text.indexOf('else', branch);
+        expect(branch, c.head).toBeGreaterThan(0);
+        expect(otherwise, c.head).toBeGreaterThan(branch);
+        expect(text.indexOf('stock_quantity = stock_quantity + v_item.quantity'), c.head).toBeGreaterThan(otherwise);
+      }
+    });
+
+    it('platform_create_demo_shop equals its 4B definition plus the flag and one block that clones warehouses and their stock', () => {
+      const { removed, inOrder, added } = compare(body(STAGE_4B, 'public.platform_create_demo_shop('), body(file, 'public.platform_create_demo_shop('));
+      expect(removed).toEqual([
+        'age_restriction, info, settings, telegram, delivery_enabled, pickup_enabled, pickup_instructions',
+        'v_tpl.delivery_enabled, v_tpl.pickup_enabled, v_tpl.pickup_instructions',
+      ]);
+      expect(inOrder).toBe(true);
+      expect(added).toContain('age_restriction, info, settings, telegram, delivery_enabled, pickup_enabled, pickup_instructions, multi_warehouse');
+      expect(added).toContain('v_tpl.delivery_enabled, v_tpl.pickup_enabled, v_tpl.pickup_instructions, v_tpl.multi_warehouse');
+      expect(added).toContain('if v_tpl.multi_warehouse then');
+    });
+
+    it('shop_delete_begin is NOT redefined here: the cleanup of part 1 already deletes orders before warehouses', () => {
+      expect(sql).not.toContain('shop_delete_begin');
+      const clean = body('20261208090000_warehouses_core.sql', 'private.shop_delete_begin(').join('\n');
+      expect(clean.indexOf('delete from public.orders')).toBeLessThan(clean.indexOf('delete from public.shop_warehouses'));
+    });
+  });
+
+  it('5A (platform shop marks) is additive and private: new table with RLS and no client grants, service_role-only functions, nothing dropped or altered', () => {
+    const file = MIGRATION_STAGES[4].files[0];
+    const sql = sqlOf(file);
+    const top = sql.replace(/\$\$[\s\S]*?\$\$/g, ' '); // statements outside function bodies
+    expect(top, file).not.toMatch(/\bdrop\b/);
+    expect(top, file).not.toMatch(/\balter table (?!private\.platform_shop_marks enable row level security)/);
+    expect(top, file).not.toMatch(/\b(update|delete from|insert into) (public|private)\./);
+    expect(top, file).not.toMatch(/\bgrant [^;]*\b(anon|authenticated)\b/);
+    // The only table: private, RLS on without a policy, every client role revoked.
+    expect([...top.matchAll(/create table ([a-z_.]+) /g)].map((m) => m[1])).toEqual(['private.platform_shop_marks']);
+    expect(top).toContain('alter table private.platform_shop_marks enable row level security;');
+    expect(top).not.toMatch(/create policy/);
+    expect(top).toContain('revoke all on private.platform_shop_marks from public, anon, authenticated;');
+    // The mark is bound to the shop by a cascading key and limited to the three values by a check.
+    expect(top).toContain('shop_id uuid primary key references public.shops (id) on delete cascade');
+    expect(top).toContain("check (mark in ('interested', 'declined', 'ready_to_ship'))");
+    // Both public functions: platform admins only (SQL) and service_role only (EXECUTE).
+    const created = [...new Set([...top.matchAll(/create or replace function (public\.[a-z0-9_]+)\(/g)].map((m) => m[1]!))].sort();
+    expect(created).toEqual(['public.platform_list_shops', 'public.platform_set_shop_mark']);
+    for (const fn of created) {
+      expect(top, fn).toMatch(new RegExp(`revoke all on function ${fn.replace('.', '\\.')}\\([^)]*\\) from public, anon, authenticated;`));
+      expect(top, fn).toMatch(new RegExp(`grant execute on function ${fn.replace('.', '\\.')}\\([^)]*\\) to service_role;`));
+    }
+    expect(sql.match(/perform private\.assert_platform_admin\(p_actor\)/g)).toHaveLength(2);
+    // Step 1 of every deletion purges the mark itself: private.shop_leftover_rows refuses to go on while any table with a
+    // shop_id column still holds a row of the shop, and the shop row (with its cascade) stays until finalize.
+    expect(top).toContain('create or replace function private.shop_delete_begin(p_actor uuid, p_shop public.shops, p_step_up_at timestamptz)');
+    expect(sql).toContain('delete from private.platform_shop_marks where shop_id = p_shop.id;');
+    expect(top).toContain('revoke all on function private.shop_delete_begin(uuid, public.shops, timestamptz) from public, anon, authenticated;');
+  });
+
+  it('5A keeps shop_delete_begin identical to its 4B definition apart from the purge of the mark', () => {
+    const body = (file: string) => {
+      const text = readFileSync(join(DEFAULT_MIGRATIONS_DIR, file), 'utf8').replace(/\r\n/g, '\n');
+      const start = text.indexOf('create or replace function private.shop_delete_begin(');
+      return text.slice(start, text.indexOf('\n$$;', start) + 4).split('\n');
+    };
+    const before = body(MIGRATION_STAGES[3].files[0]);
+    const after = body(MIGRATION_STAGES[4].files[0]);
+    expect(after.filter((line) => !before.includes(line))).toEqual(['  delete from private.platform_shop_marks where shop_id = p_shop.id;']);
+    expect(before.filter((line) => !after.includes(line))).toEqual([]);
+    expect(after).toHaveLength(before.length + 1);
   });
 
   it('4B (admin, discounts, Telegram communications) is Expand: existing tables only gain nullable columns, nothing is dropped or revoked from a table, every public function is service_role only', () => {

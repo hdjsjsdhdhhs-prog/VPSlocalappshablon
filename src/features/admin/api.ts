@@ -1,6 +1,7 @@
 import type { ShopTheme } from '@/domain/theme';
 import type { OrderStatus } from '@/domain/order-status';
 import { IMAGE_SETTINGS } from '@/config/images';
+import type { TablesUpdate } from '@/lib/database.types';
 import { supabase, type Tables } from '@/lib/supabase';
 
 const IMAGE_BUCKET = IMAGE_SETTINGS.bucket;
@@ -85,10 +86,11 @@ export async function updateShopSettings(
   > & {
     theme_config?: ShopTheme;
     info?: Record<string, string>;
-    settings?: Record<string, boolean>;
+    settings?: Record<string, unknown>;
   },
 ): Promise<AdminShop> {
-  return check(await supabase.from('shops').update(patch).eq('id', shopId).select('*').single());
+  // `settings` is a jsonb column: the patch holds the stored object with its other keys, which the generated `Json` type cannot express.
+  return check(await supabase.from('shops').update(patch as TablesUpdate<'shops'>).eq('id', shopId).select('*').single());
 }
 
 // ---- categories --------------------------------------------------------------
@@ -156,18 +158,33 @@ export interface ProductInput {
   sort_order: number;
 }
 
-export async function createProduct(shopId: string, input: ProductInput) {
-  const product = check(await supabase.from('products').insert({ shop_id: shopId, ...input }).select('*').single());
-  // Every product needs at least one sellable row; start with the default (no flavor/color) variant.
-  // It has no own price: the product price applies to it, as to every later variant.
-  check(
+/**
+ * The product row only (the id is the server's: the client may not insert `id`, see product-create.ts). Its variants
+ * are inserted by `insertVariantsBatch` in the same «create product» flow.
+ */
+export async function insertProduct(shopId: string, input: ProductInput): Promise<{ id: string }> {
+  return check(await supabase.from('products').insert({ shop_id: shopId, ...input }).select('id').single());
+}
+
+/** What the create flow needs to know about a variant row it wrote (or finds already written). */
+export type VariantRef = Pick<AdminVariant, 'id' | 'flavor' | 'color'>;
+
+/** The variants of a product (id and combination only; never the stock). */
+export async function fetchProductVariantRefs(productId: string): Promise<VariantRef[]> {
+  return check(await supabase.from('product_variants').select('id, flavor, color').eq('product_id', productId));
+}
+
+/**
+ * All the variants of a new product in ONE insert (one SQL statement: all rows or none). Like every variant they have no
+ * price of their own: the product price applies.
+ */
+export async function insertVariantsBatch(shopId: string, productId: string, rows: VariantInput[]): Promise<VariantRef[]> {
+  return check(
     await supabase
       .from('product_variants')
-      .insert({ shop_id: shopId, product_id: product.id, price_override_minor: null })
-      .select('id')
-      .single(),
+      .insert(rows.map((r, i) => ({ shop_id: shopId, product_id: productId, ...variantRow(r), price_override_minor: null, sort_order: i })))
+      .select('id, flavor, color'),
   );
-  return product;
 }
 
 export async function updateProduct(id: string, patch: Partial<ProductInput> & { archived_at?: string | null }) {
@@ -337,10 +354,17 @@ export async function setPrimaryImage(productId: string, imageId: string) {
 
 // ---- orders --------------------------------------------------------------------------
 
-export async function fetchAdminOrders(shopId: string, status: OrderStatus | 'active' | 'all'): Promise<AdminOrder[]> {
+/**
+ * The orders of a shop, newest first, at most 100. `warehouse` is the filter «Склад», done on the server (the list is cut at 100 rows,
+ * so a filter on the client would show «empty» where orders lie further down): a warehouse id keeps its orders, `'none'` — the
+ * orders placed without a warehouse; without the argument the request is the one it always was.
+ */
+export async function fetchAdminOrders(shopId: string, status: OrderStatus | 'active' | 'all', warehouse?: string): Promise<AdminOrder[]> {
   let q = supabase.from('orders').select('*, order_items(*)').eq('shop_id', shopId).order('created_at', { ascending: false }).limit(100);
   if (status === 'active') q = q.in('status', ['new', 'confirmed', 'ready']);
   else if (status !== 'all') q = q.eq('status', status);
+  if (warehouse === 'none') q = q.is('warehouse_id', null);
+  else if (warehouse !== undefined) q = q.eq('warehouse_id', warehouse);
   return check(await q) as AdminOrder[];
 }
 
@@ -348,29 +372,69 @@ export async function setOrderStatus(orderId: string, status: OrderStatus) {
   return check(await supabase.rpc('admin_set_order_status', { p_order_id: orderId, p_status: status }));
 }
 
-export async function fetchDashboardStats(shopId: string) {
-  const count = async (build: (q: ReturnType<typeof base>) => ReturnType<typeof base>) => {
-    const { count: c, error } = await build(base());
-    if (error) throw new Error(error.message);
-    return c ?? 0;
-  };
-  const base = () => supabase.from('orders').select('id', { count: 'exact', head: true }).eq('shop_id', shopId);
-  const [newOrders, active, completed] = await Promise.all([
-    count((q) => q.eq('status', 'new')),
-    count((q) => q.in('status', ['new', 'confirmed', 'ready'])),
-    count((q) => q.eq('status', 'completed')),
+/** Number of orders in status «new»: one `head` count, the shell shows it next to «Заказы». */
+export async function fetchNewOrdersCount(shopId: string): Promise<number> {
+  const { count, error } = await supabase.from('orders').select('id', { count: 'exact', head: true }).eq('shop_id', shopId).eq('status', 'new');
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
+export interface HubCounts {
+  newOrders: number;
+  /** New + confirmed + ready: what the «orders?status=active» filter shows. */
+  active: number;
+  /** Not archived. */
+  products: number;
+  categories: number;
+  /** Active variants of live products whose status is «out_of_stock». */
+  outOfStockVariants: number;
+}
+
+/** One `head` count (no rows travel): `null` count is zero. */
+async function headCount(q: PromiseLike<{ count: number | null; error: { message: string } | null }>): Promise<number> {
+  const { count, error } = await q;
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
+/**
+ * Everything the hub counts, in parallel: five `head` counts, no rows. Replaces the old dashboard query, which ran its
+ * requests one after another and loaded every order to show five.
+ */
+export async function fetchHubCounts(shopId: string): Promise<HubCounts> {
+  const orders = () => supabase.from('orders').select('id', { count: 'exact', head: true }).eq('shop_id', shopId);
+  const [newOrders, active, products, categories, outOfStockVariants] = await Promise.all([
+    headCount(orders().eq('status', 'new')),
+    headCount(orders().in('status', ['new', 'confirmed', 'ready'])),
+    headCount(supabase.from('products').select('id', { count: 'exact', head: true }).eq('shop_id', shopId).is('archived_at', null)),
+    headCount(supabase.from('categories').select('id', { count: 'exact', head: true }).eq('shop_id', shopId)),
+    headCount(
+      supabase
+        .from('product_variants')
+        .select('id, products!inner(archived_at)', { count: 'exact', head: true })
+        .eq('shop_id', shopId)
+        .eq('is_active', true)
+        // The status column, not the exact stock (not readable through PostgREST): out_of_stock ⇔ stock 0.
+        .eq('stock_status', 'out_of_stock')
+        .is('products.archived_at', null),
+    ),
   ]);
-  const outOfStock = check(
+  return { newOrders, active, products, categories, outOfStockVariants };
+}
+
+export type RecentOrder = Pick<
+  Tables<'orders'>,
+  'id' | 'order_number' | 'contact_name' | 'customer_snapshot' | 'fulfillment_method' | 'is_test' | 'total_minor' | 'currency' | 'status' | 'created_at'
+>;
+
+/** The newest orders for the hub: the order of `fetchAdminOrders`, but only `limit` rows and only the columns the list shows. */
+export async function fetchRecentOrders(shopId: string, limit: number): Promise<RecentOrder[]> {
+  return check(
     await supabase
-      .from('product_variants')
-      .select('id, flavor, color, products!inner(id, name, archived_at)')
+      .from('orders')
+      .select('id, order_number, contact_name, customer_snapshot, fulfillment_method, is_test, total_minor, currency, status, created_at')
       .eq('shop_id', shopId)
-      .eq('is_active', true)
-      // The status column, not the exact stock (not readable through PostgREST): out_of_stock ⇔ stock 0.
-      .eq('stock_status', 'out_of_stock')
-      .is('products.archived_at', null)
-      .limit(20),
-  ) as unknown as Array<{ id: string; flavor: string | null; color: string | null; products: { id: string; name: string } }>;
-  const recent = await fetchAdminOrders(shopId, 'all');
-  return { newOrders, active, completed, outOfStock, recent: recent.slice(0, 5) };
+      .order('created_at', { ascending: false })
+      .limit(limit),
+  ) as RecentOrder[];
 }

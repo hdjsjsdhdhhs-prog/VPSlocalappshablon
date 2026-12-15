@@ -9,11 +9,14 @@ export function ErrorState({
   description = 'Проверьте подключение и попробуйте ещё раз.',
   onRetry,
   className,
+  retryClassName,
 }: {
   title?: string;
   description?: string;
   onRetry?: () => void;
   className?: string;
+  /** Extra classes of the «Повторить» button (a screen that needs a bigger touch target); nothing by default. */
+  retryClassName?: string;
 }) {
   return (
     <div role="alert" className={cn('flex flex-col items-center gap-3 px-6 py-12 text-center', className)}>
@@ -23,7 +26,7 @@ export function ErrorState({
         <p className="text-sm text-muted-foreground">{description}</p>
       </div>
       {onRetry && (
-        <Button variant="outline" onClick={onRetry}>
+        <Button variant="outline" className={retryClassName} onClick={onRetry}>
           <ArrowClockwiseIcon aria-hidden /> Повторить
         </Button>
       )}
@@ -37,18 +40,21 @@ export function EmptyState({
   description,
   action,
   className,
+  titleAs: Title = 'p',
 }: {
   icon?: ReactNode;
   title: string;
   description?: string;
   action?: ReactNode;
   className?: string;
+  /** The tag of the title: `h1` when the state is the whole content of the page (nothing else there names it). Looks the same. */
+  titleAs?: 'p' | 'h1';
 }) {
   return (
     <div className={cn('flex flex-col items-center gap-3 px-6 py-12 text-center', className)}>
       {icon && <div className="text-muted-foreground [&_svg]:size-10">{icon}</div>}
       <div className="space-y-1">
-        <p className="font-semibold">{title}</p>
+        <Title className="font-semibold">{title}</Title>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
       </div>
       {action}
@@ -91,7 +97,7 @@ export function ProductGridSkeleton({ count = 6 }: { count?: number }) {
 export function PageSpinner({ label = 'Загрузка…' }: { label?: string }) {
   return (
     <div className="flex min-h-[50dvh] items-center justify-center" role="status" aria-live="polite">
-      <span className="size-8 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-primary" />
+      <span data-round="round-ok" className="size-8 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-primary" />
       <span className="sr-only">{label}</span>
     </div>
   );

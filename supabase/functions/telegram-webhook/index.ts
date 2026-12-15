@@ -8,6 +8,7 @@
 import { telegramApiBase } from '../_shared/admin-auth.ts';
 import { serviceClient } from '../_shared/auth.ts';
 import { handleWebhookUpdate } from '../_shared/bot-connection.ts';
+import { publicFunctionsBaseUrl } from '../_shared/public-url.ts';
 
 /** Telegram updates are small; anything bigger is not an update we handle. */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -36,14 +37,14 @@ Deno.serve(async (req) => {
   }
 
   const db = serviceClient();
-  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   try {
     const res = await handleWebhookUpdate(
       {
         rpc: (fn, args) => db.rpc(fn, args),
         apiBase: telegramApiBase(),
         publicAppUrl: Deno.env.get('PUBLIC_APP_URL'),
-        functionsBaseUrl: `${supabaseUrl.replace(/\/+$/, '')}/functions/v1`,
+        // Public HTTPS address (SUPABASE_PUBLIC_URL), never the internal SUPABASE_URL of the container.
+        functionsBaseUrl: publicFunctionsBaseUrl((name) => Deno.env.get(name)),
         log: (m) => console.warn(m),
       },
       { connectionId, secretToken, update },

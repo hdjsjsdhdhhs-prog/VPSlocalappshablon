@@ -61,7 +61,7 @@ export function TelegramPreview({
               >
                 {b.emojiId && (
                   <span title={`Premium Emoji · ID ${b.emojiId}`} data-testid={`${testId}-button-${i + 1}-premium`}>
-                    <SparkleIcon aria-label="Premium Emoji" weight="fill" className="size-3.5 text-[#6ab3f3]" />
+                    <SparkleIcon aria-label="Premium Emoji" weight="fill" className="size-3.5 text-(--brand-telegram-soft)" />
                   </span>
                 )}
                 {b.text || '—'}

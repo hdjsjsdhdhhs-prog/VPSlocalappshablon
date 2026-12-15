@@ -1,23 +1,27 @@
+import { PlusIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { EmptyState, ErrorState, PageSpinner } from '@/components/state-views';
-import { Badge } from '@/components/ui/badge';
+import { EmptyState, ErrorState } from '@/components/state-views';
+import { Button } from '@/components/ui/button';
 import { queryKeys } from '@/domain/query-keys';
-import { ShopLogo } from '@/features/storefront/components/ShopLogo';
 import { fetchMyShops } from '../api';
 import { useSession } from '../auth';
-import { AdminTopBar } from '../components/AdminTopBar';
+import { AccountBar } from '../components/AccountBar';
 import { ShopSearchInput } from '../components/ShopSearchInput';
-import { ShopModeBadge, ShopQuickLinks } from '../components/ShopQuickLinks';
-import { matchesShopSearch, storefrontPath } from '../shop-search';
+import { ShopTile, ShopTileSkeleton } from '../components/ShopTile';
+import { matchesShopSearch } from '../shop-search';
+import { useIsPlatformAdmin } from '../use-platform-admin';
 
-const ROLE_LABELS: Record<string, string> = { owner: 'Владелец', manager: 'Менеджер' };
+/** One column up to 768, two up to 1280, three from it (design/04 §2). */
+const GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
 
-/** "Мои магазины": only the shops the signed-in account is a member of. */
+/** "Мои магазины": only the shops the signed-in account is a member of, one tile each. */
 export function ShopsPage() {
   const { session } = useSession();
   const shops = useQuery({ queryKey: queryKeys.adminShops(session?.user.id ?? ''), queryFn: fetchMyShops, enabled: !!session });
+  // Cosmetic only (the server checks every platform right): a platform admin gets the way to the platform section.
+  const isPlatformAdmin = useIsPlatformAdmin().data === true;
   const [query, setQuery] = useState('');
   const visible = useMemo(
     () => (shops.data ?? []).filter(({ shop }) => matchesShopSearch(query, shop.name, shop.slug)),
@@ -25,45 +29,54 @@ export function ShopsPage() {
   );
 
   return (
-    <main className="mx-auto max-w-4xl space-y-5 p-4">
-      <AdminTopBar />
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold">Мои магазины</h1>
-        <ShopSearchInput value={query} onChange={setQuery} />
+    <main className="mx-auto min-h-dvh max-w-264 space-y-5 px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-6 md:pt-6">
+      <AccountBar />
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4">
+        <h1 className="text-[22px] font-semibold md:text-2xl">Мои магазины</h1>
+        <div className="flex flex-col gap-3 md:flex-row md:items-center">
+          <ShopSearchInput value={query} onChange={setQuery} className="sm:ml-0 sm:w-full md:w-80" inputClassName="h-11" />
+          {isPlatformAdmin && (
+            <Button asChild className="h-11 w-full md:w-auto">
+              <Link to="/admin/platform?create=demo" data-testid="my-shops-create-demo">
+                <PlusIcon aria-hidden /> Создать DEMO-магазин
+              </Link>
+            </Button>
+          )}
+        </div>
       </div>
       {shops.isPending ? (
-        <PageSpinner />
+        <div role="status" aria-label="Загрузка" className={GRID}>
+          {[0, 1, 2].map((i) => (
+            <ShopTileSkeleton key={i} />
+          ))}
+        </div>
       ) : shops.isError ? (
-        <ErrorState onRetry={() => void shops.refetch()} />
+        <ErrorState onRetry={() => void shops.refetch()} retryClassName="h-11" />
       ) : shops.data.length === 0 ? (
-        <EmptyState
-          title="Нет доступных магазинов"
-          description="Магазин появится здесь, когда администратор платформы назначит вас владельцем."
-        />
+        isPlatformAdmin ? (
+          <EmptyState
+            title="У этой учётной записи нет собственных магазинов"
+            description="Здесь показаны только магазины, где вы назначены владельцем или менеджером. Все магазины платформы — в разделе «Все магазины платформы»."
+            action={
+              <Button asChild className="h-11">
+                <Link to="/admin/platform" data-testid="my-shops-open-platform">
+                  Все магазины платформы
+                </Link>
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            title="Нет доступных магазинов"
+            description="Магазин появится здесь, когда администратор платформы назначит вас владельцем."
+          />
+        )
       ) : visible.length === 0 ? (
         <EmptyState title="Ничего не найдено" description={`Нет магазинов по запросу «${query.trim()}».`} />
       ) : (
-        <ul className="space-y-3" data-testid="my-shops">
+        <ul className={GRID} data-testid="my-shops">
           {visible.map(({ shop, role }) => (
-            <li key={shop.id} className="space-y-3 rounded-lg border bg-card p-4" data-testid="my-shop">
-              <div className="flex items-start gap-3">
-                <ShopLogo name={shop.name} path={shop.logo_path} className="size-10 shrink-0 rounded-lg text-sm" />
-                <div className="min-w-0 flex-1">
-                  <Link to={`/admin/shops/${shop.slug}`} className="block truncate font-medium hover:underline">
-                    {shop.name}
-                  </Link>
-                  <p className="truncate text-sm text-muted-foreground">
-                    <span className="font-mono text-xs">{storefrontPath(shop.slug)}</span>
-                  </p>
-                </div>
-                <span className="flex shrink-0 flex-wrap justify-end gap-1.5">
-                  <ShopModeBadge mode={shop.mode} />
-                  {shop.is_demo && <Badge variant="outline">DEMO</Badge>}
-                  <Badge variant="outline">{ROLE_LABELS[role] ?? role}</Badge>
-                </span>
-              </div>
-              <ShopQuickLinks slug={shop.slug} />
-            </li>
+            <ShopTile key={shop.id} shop={shop} role={role} />
           ))}
         </ul>
       )}

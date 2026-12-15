@@ -182,12 +182,14 @@ test('owner connects Telegram notifications (mock) and receives the order; the t
   });
 
   await login(page, owner);
-  await page.getByTestId('my-shop').filter({ hasText: shop.name }).getByRole('link', { name: 'Уведомления' }).click();
+  // The tile has no section links any more (0055): into the admin of the shop, then the section from the shell navigation.
+  await page.getByTestId('my-shop').filter({ hasText: shop.name }).getByRole('link', { name: `Открыть админку: ${shop.name}` }).click();
+  await page.getByRole('navigation', { name: 'Разделы магазина' }).getByRole('link', { name: 'Уведомления' }).click();
   await expect(page.getByRole('navigation', { name: 'Разделы магазина' }).getByRole('link', { name: 'Уведомления' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('notifications-status')).toHaveText('Не настроено');
   await page.getByTestId('notifications-token').fill(token);
   await page.getByTestId('notifications-chat').fill(chat);
-  await page.getByTestId('notifications-save').click();
+  await page.getByTestId('save-bar-save').click();
   await expect(page.getByTestId('notifications-status')).toHaveText('Подключено');
   await expect(page.getByTestId('notifications-token-hint')).toHaveText(`${token.split(':')[0]}:••••${token.slice(-4)}`);
   await expect(page.getByTestId('notifications-token')).toHaveValue('');

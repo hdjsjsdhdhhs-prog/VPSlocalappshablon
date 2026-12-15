@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DIALOG_SCROLL } from './platform-shop-classes';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PageSpinner } from '@/components/state-views';
@@ -142,7 +143,7 @@ function ReservationNotice({
           type="button"
           size="sm"
           variant="outline"
-          className="mt-2"
+          className="mt-2 max-lg:h-11"
           disabled={release.isPending}
           onClick={() => release.mutate()}
           data-testid="handover-release-stale"
@@ -201,7 +202,7 @@ export function HandoverDialog({ shop, open, onOpenChange }: { shop: PlatformSho
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent data-testid="handover-dialog">
+      <DialogContent data-testid="handover-dialog" className={DIALOG_SCROLL}>
         <DialogHeader>
           <DialogTitle>Передать клиенту «{shop.name}»</DialogTitle>
           <DialogDescription>
@@ -251,7 +252,7 @@ export function HandoverDialog({ shop, open, onOpenChange }: { shop: PlatformSho
                 <p className="text-destructive">
                   Письмо отправить не удалось. Передайте клиенту одноразовую ссылку-приглашение защищённым каналом (не публикуйте её):
                 </p>
-                <Input readOnly value={result.invitation.link} className="font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
+                <Input readOnly value={result.invitation.link} className="font-mono text-xs max-lg:h-11" onFocus={(e) => e.currentTarget.select()} />
                 <CopyLinkButton url={result.invitation.link} label="Копировать приглашение" />
               </div>
             )}
@@ -308,7 +309,7 @@ export function HandoverDialog({ shop, open, onOpenChange }: { shop: PlatformSho
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="mt-2"
+                      className="mt-2 max-lg:h-11"
                       disabled={cancelPending.isPending}
                       onClick={() => cancelPending.mutate()}
                       data-testid="handover-cancel"
@@ -323,6 +324,7 @@ export function HandoverDialog({ shop, open, onOpenChange }: { shop: PlatformSho
               <Label htmlFor="handover-email">Email клиента</Label>
               <Input
                 id="handover-email"
+                className="max-lg:h-11"
                 type="email"
                 autoComplete="off"
                 placeholder="client@example.com"
@@ -335,7 +337,7 @@ export function HandoverDialog({ shop, open, onOpenChange }: { shop: PlatformSho
                 передача сразу, клиент войдёт со своим паролем.
               </p>
             </div>
-            <label className="flex items-start gap-2 text-sm">
+            <label className="flex items-start gap-2 text-sm max-lg:min-h-11 max-lg:items-center">
               <Checkbox checked={paid} onCheckedChange={(v) => setPaid(v === true)} className="mt-0.5" data-testid="handover-paid" />
               Оплата получена, магазин можно передать клиенту и перевести в обычный режим.
             </label>
@@ -349,15 +351,16 @@ export function HandoverDialog({ shop, open, onOpenChange }: { shop: PlatformSho
 
         <DialogFooter>
           {result ? (
-            <Button onClick={() => close(false)}>Готово</Button>
+            <Button className="max-lg:h-11" onClick={() => close(false)}>Готово</Button>
           ) : (
             <>
-              <Button variant="ghost" onClick={() => close(false)}>
+              <Button variant="ghost" className="max-lg:h-11" onClick={() => close(false)}>
                 Отмена
               </Button>
               <Button
                 type="submit"
                 form="handover-form"
+                className="max-lg:h-11"
                 disabled={!ready || !emailValid || !paid || handover.isPending}
                 data-testid="handover-confirm"
               >

@@ -23,7 +23,7 @@ import {
   type StartBroadcastInput,
 } from './broadcast';
 
-const PUBLIC = 'https://miniappdemo.pages.dev';
+const PUBLIC = 'https://shop.example.com';
 const HOUR = 3_600_000;
 const T0 = Date.parse('2026-11-13T09:00:00Z');
 let clock = T0;

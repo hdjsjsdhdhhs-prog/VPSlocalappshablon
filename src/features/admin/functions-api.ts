@@ -296,6 +296,20 @@ export interface ShopDeletion {
   last_error: string | null;
 }
 
+/**
+ * Personal mark of a platform admin on a shop (private bookkeeping, shared by all platform admins, affects nothing
+ * else). No mark at all is `null` / absent and is shown as NO_MARK_LABEL.
+ */
+export type ShopMark = 'interested' | 'declined' | 'ready_to_ship';
+
+/** The three marks with the exact names the owner asked for (goal 3). */
+export const SHOP_MARKS: ReadonlyArray<{ value: ShopMark; label: string }> = [
+  { value: 'interested', label: 'Заинтересовало' },
+  { value: 'declined', label: 'Отказ' },
+  { value: 'ready_to_ship', label: 'Готов к отправке' },
+];
+export const NO_MARK_LABEL = 'Без пометки';
+
 export interface PlatformShop {
   id: string;
   slug: string;
@@ -316,6 +330,8 @@ export interface PlatformShop {
   notifications: { enabled: boolean; status: NotificationStatus } | null;
   /** Hand-over waiting for the client to confirm their e-mail (the shop stays DEMO until then). */
   pending_handover?: PendingHandover | null;
+  /** Personal mark of the platform admins (20261202090000); optional so older answers stay valid. null = no mark. */
+  mark?: ShopMark | null;
 }
 
 export interface PendingHandover {
@@ -476,9 +492,12 @@ export const platformApi = {
   shopDeleteChallenge: (shopId: string) => callAdminFunction<{ challenge: { challenged: boolean; expires_in_sec: number } }>('platform-admin', { action: 'shop-delete-challenge', shopId }),
   /** Deletes ANY shop (LIVE included). Refused without the step-up above and the exact slug. */
   shopDelete: (shopId: string, confirmSlug: string) => callAdminFunction<DemoDeleteResult>('platform-admin', { action: 'shop-delete', shopId, confirmSlug }),
+  /** Sets, changes (a ShopMark) or clears (`null`) the personal mark of a shop; the answer repeats what is stored. */
+  setMark: (shopId: string, mark: ShopMark | null) =>
+    callAdminFunction<{ shop_id: string; mark: ShopMark | null }>('platform-admin', { action: 'set-mark', shopId, mark }),
 };
 
-/** Public storefront link of a shop on the current deployment (https://miniappdemo.pages.dev/s/<slug>/ in production). */
+/** Public storefront link of a shop on the current deployment (https://shop.example.com/s/<slug>/ in production). */
 export function publicShopUrl(slug: string, origin: string = window.location.origin): string {
   return `${origin.replace(/\/+$/, '')}/s/${slug}/`;
 }

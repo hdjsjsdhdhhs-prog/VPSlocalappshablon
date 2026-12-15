@@ -2,37 +2,17 @@ import { CheckIcon, CopyIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { copyText } from '../copy-text';
 
-/** Copies a link to the clipboard (falls back to a hidden textarea where the Clipboard API is unavailable). */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand('copy');
-      area.remove();
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-}
-
-export function CopyLinkButton({ url, label = 'Копировать ссылку', testId }: { url: string; label?: string; testId?: string }) {
+/** `touch`: 44 px tall on a phone and tablet (a page that is checked for touch targets sets it; the others keep their size). */
+export function CopyLinkButton({ url, label = 'Копировать ссылку', testId, touch = false }: { url: string; label?: string; testId?: string; touch?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <Button
       type="button"
       size="sm"
       variant="outline"
+      className={touch ? 'max-lg:h-11' : undefined}
       data-testid={testId}
       aria-label={`${label}: ${url}`}
       onClick={async () => {

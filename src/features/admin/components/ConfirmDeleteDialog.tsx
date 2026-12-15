@@ -50,11 +50,11 @@ export function ConfirmDeleteDialog({
           </Alert>
         )}
         <DialogFooter>
-          <Button variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" className="max-lg:h-11" disabled={pending} onClick={() => onOpenChange(false)}>
             Отмена
           </Button>
           {alternative}
-          <Button variant="destructive" disabled={pending || confirmDisabled} onClick={onConfirm} data-testid={`${testId}-confirm`}>
+          <Button variant="destructive" className="max-lg:h-11" disabled={pending || confirmDisabled} onClick={onConfirm} data-testid={`${testId}-confirm`}>
             <TrashIcon aria-hidden /> {pending ? 'Удаляем…' : confirmLabel}
           </Button>
         </DialogFooter>

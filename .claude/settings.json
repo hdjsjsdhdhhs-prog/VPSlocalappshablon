@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pnpm --dir \"$CLAUDE_PROJECT_DIR\" exec tsx scripts/agent-bridge-stop-hook.ts",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

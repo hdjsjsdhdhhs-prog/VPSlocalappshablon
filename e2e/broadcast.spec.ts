@@ -68,9 +68,9 @@ test('owner connects the bot, composes a broadcast with a Premium emoji and a Mi
   await page.setViewportSize({ width: 1280, height: 900 });
   await login(page, owner);
   await page.goto(`/admin/shops/${slug}/broadcast`);
-  // No bot yet: nothing to send from.
+  // No bot yet: nothing to send from, and no bar.
   await expect(page.getByTestId('broadcast-no-bot')).toBeVisible();
-  await expect(page.getByTestId('broadcast-send')).toHaveCount(0);
+  await expect(page.getByTestId('save-bar')).toHaveCount(0);
   await page.getByRole('link', { name: 'Перейти к подключению бота' }).click();
   await expect(page).toHaveURL(new RegExp(`/admin/shops/${slug}/bot$`));
   await page.getByTestId('bot-token').fill(token);
@@ -82,8 +82,11 @@ test('owner connects the bot, composes a broadcast with a Premium emoji and a Mi
   // Connected, but nobody started the bot yet.
   await expect(page.getByTestId('broadcast-audience')).toHaveText('0');
   await expect(page.getByTestId('broadcast-empty-audience')).toBeVisible();
+  // The message can be written, but «Отправить» on the bar refuses with the reason and opens nothing.
   await page.getByTestId('broadcast-text').fill('Текст');
-  await expect(page.getByTestId('broadcast-send')).toBeDisabled();
+  await page.getByTestId('save-bar-save').click();
+  await expect(page.getByTestId('save-bar-error')).toContainText('вашего бота ещё никто не запустил');
+  await expect(page.getByTestId('broadcast-confirm')).toHaveCount(0);
 
   // Three people press Start in the bot; one of them unsubscribes. Someone who never started it stays unknown.
   const [first, second, left] = [newUser(), newUser(), newUser()];
@@ -109,7 +112,9 @@ test('owner connects the bot, composes a broadcast with a Premium emoji and a Mi
   // An icon id must be a number.
   await page.getByTestId('broadcast-button-emoji').fill('not-an-id');
   await expect(page.getByTestId('broadcast-button-emoji-error')).toBeVisible();
-  await expect(page.getByTestId('broadcast-send')).toBeDisabled();
+  await page.getByTestId('save-bar-save').click();
+  await expect(page.getByTestId('save-bar-error')).toContainText('ID эмодзи — только цифры');
+  await expect(page.getByTestId('broadcast-confirm')).toHaveCount(0);
   await page.getByTestId('broadcast-button-emoji').fill(BAG);
   await expect(page.getByTestId('broadcast-button-emoji-error')).toHaveCount(0);
 
@@ -121,7 +126,7 @@ test('owner connects the bot, composes a broadcast with a Premium emoji and a Mi
   await expect(preview.getByTestId('broadcast-preview-button-1-premium')).toBeVisible();
 
   // Sending needs an explicit confirmation that names the audience and the bot.
-  await page.getByTestId('broadcast-send').click();
+  await page.getByTestId('save-bar-save').click();
   const confirm = page.getByTestId('broadcast-confirm');
   await expect(confirm).toContainText(`Сообщение получат 2 пользователей бота @mock_${botId}_bot`);
   expect(localSql(`select count(*) from private.shop_broadcasts where shop_id = '${shop.id}';`)).toBe('0');
@@ -136,7 +141,7 @@ test('owner connects the bot, composes a broadcast with a Premium emoji and a Mi
   await expect(page.getByTestId('broadcast-progress')).toHaveCount(0);
   // The composed message is cleared: a second click cannot send it again.
   await expect(page.getByTestId('broadcast-text')).toHaveValue('');
-  await expect(page.getByTestId('broadcast-send')).toBeDisabled();
+  await expect(page.getByTestId('save-bar-save')).toBeDisabled();
 
   // Telegram's side: both subscribers got exactly one message through this bot — plain text with a custom_emoji
   // entity over the 🔥 and a web_app button to this shop with the Premium icon.

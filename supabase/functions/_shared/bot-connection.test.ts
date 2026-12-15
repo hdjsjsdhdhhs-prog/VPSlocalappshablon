@@ -7,6 +7,7 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTelegramMockServer, type MockBotState, type MockMessage } from '../../../scripts/lib/telegram-mock';
 import { connectBot, disconnectBot, getBot, handleWebhookUpdate, saveWelcome, syncBot, type BotDeps, type Rpc } from './bot-connection';
+import { publicFunctionsBaseUrl } from './public-url';
 import { DEFAULT_MANAGER_BUTTON_TEXT, DEFAULT_OPEN_BUTTON_TEXT, DEFAULT_WELCOME_TEXT, sha256Hex, UNSUBSCRIBED_TEXT } from './bot-welcome';
 
 let server: Server;
@@ -309,7 +310,7 @@ class FakeDb {
 
 // ---- Helpers ----------------------------------------------------------------------------------------------------
 
-const PUBLIC = 'https://miniappdemo.pages.dev';
+const PUBLIC = 'https://shop.example.com';
 let db: FakeDb;
 let secrets: string[];
 let deps: BotDeps;
@@ -493,7 +494,7 @@ describe('connect', () => {
 
   it('refuses to connect without a public storefront URL (never localhost or a guessed address)', async () => {
     const A = db.addShop('noir-vapor', 'Noir Vapor');
-    for (const publicAppUrl of [undefined, 'http://miniappdemo.pages.dev', 'https://localhost:5173']) {
+    for (const publicAppUrl of [undefined, 'http://shop.example.com', 'https://localhost:5173']) {
       await expectFlowError(connectBot({ ...deps, publicAppUrl }, { shopId: A.id, actor: A.actor, botToken: token() }), 'public_url_not_configured');
     }
   });
@@ -503,6 +504,43 @@ describe('connect', () => {
     const real = { ...deps, apiBase: 'https://api.telegram.org', functionsBaseUrl: 'http://kong:8000/functions/v1', fetchImpl: (async (url: string | URL | Request, init?: RequestInit) =>
       fetch(String(url).replace('https://api.telegram.org', base), init)) as typeof fetch };
     await expectFlowError(connectBot(real, { shopId: A.id, actor: A.actor, botToken: token() }), 'webhook_url_insecure');
+  });
+
+  // Self-hosted: inside the Edge Runtime container SUPABASE_URL is the internal gateway (http://api-gw:8000); the webhook
+  // URL given to the real Telegram must come from SUPABASE_PUBLIC_URL (publicFunctionsBaseUrl, public-url.ts).
+  describe('self-hosted environment (internal SUPABASE_URL, public SUPABASE_PUBLIC_URL)', () => {
+    const toMock = (async (url: string | URL | Request, init?: RequestInit) => fetch(String(url).replace('https://api.telegram.org', base), init)) as typeof fetch;
+    const realDeps = (env: Record<string, string>): BotDeps => ({
+      ...deps,
+      apiBase: 'https://api.telegram.org',
+      functionsBaseUrl: publicFunctionsBaseUrl((name) => env[name]),
+      fetchImpl: toMock,
+    });
+
+    it('registers https://<public api>/functions/v1/telegram-webhook?c=… with the real Telegram API base', async () => {
+      const A = db.addShop('noir-vapor', 'Noir Vapor');
+      const t = token();
+      await connectBot(realDeps({ SUPABASE_URL: 'http://api-gw:8000', SUPABASE_PUBLIC_URL: 'https://api.example.com' }), { shopId: A.id, actor: A.actor, botToken: t });
+      const s = await state(botIdOf(t));
+      expect(s.webhook!.url).toBe(`https://api.example.com/functions/v1/telegram-webhook?c=${connIdOf(A.id)}`);
+      expect(s.webhook!.url.startsWith('https://')).toBe(true);
+      expect(s.webhook!.url).not.toContain('api-gw');
+    });
+
+    it('never registers the internal http address: without SUPABASE_PUBLIC_URL the connection is refused and nothing is stored', async () => {
+      const A = db.addShop('noir-vapor', 'Noir Vapor');
+      const t = token();
+      await expectFlowError(connectBot(realDeps({ SUPABASE_URL: 'http://api-gw:8000' }), { shopId: A.id, actor: A.actor, botToken: t }), 'webhook_url_insecure');
+      expect((await state(botIdOf(t))).webhook).toBeNull();
+    });
+
+    it('an invalid SUPABASE_PUBLIC_URL does not fall back to the internal address either', async () => {
+      const A = db.addShop('noir-vapor', 'Noir Vapor');
+      const t = token();
+      const result = connectBot(realDeps({ SUPABASE_URL: 'http://api-gw:8000', SUPABASE_PUBLIC_URL: 'not a url' }), { shopId: A.id, actor: A.actor, botToken: t });
+      await expect(result).rejects.toBeDefined();
+      expect((await state(botIdOf(t))).webhook).toBeNull();
+    });
   });
 });
 

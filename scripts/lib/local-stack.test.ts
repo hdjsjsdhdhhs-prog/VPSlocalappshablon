@@ -5,9 +5,13 @@ import { parseLocalStack, publishesDbPort } from './local-stack.ts';
 describe('parseLocalStack', () => {
   it('reads the project config of this repository', () => {
     const s = parseLocalStack(readFileSync('supabase/config.toml', 'utf8'));
-    expect(s.projectId).toBe('tma-shop-showcase');
-    expect(s).toMatchObject({ apiPort: 54321, dbPort: 54322, mailPort: 54324, dbContainer: 'supabase_db_tma-shop-showcase' });
-    expect(s.edgeRuntimeContainer).toBe('supabase_edge_runtime_tma-shop-showcase');
+    // VPS copy: its own project_id and its own port range (544xx). The original project uses its own id
+    // and 543xx; the two must never share a Docker project name, container, volume or port.
+    expect(s.projectId).toBe('vpslocalappshablon');
+    expect(s).toMatchObject({ apiPort: 54421, dbPort: 54422, mailPort: 54424, dbContainer: 'supabase_db_vpslocalappshablon' });
+    expect(s.edgeRuntimeContainer).toBe('supabase_edge_runtime_vpslocalappshablon');
+    expect(s.projectId).not.toBe(['tma-shop-', 'showcase'].join(''));
+    expect([s.apiPort, s.dbPort, s.mailPort].every((p) => p >= 54400 && p < 54500)).toBe(true);
   });
 
   it('derives container names and ports of an isolated copy', () => {

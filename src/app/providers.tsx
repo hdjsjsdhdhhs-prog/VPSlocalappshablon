@@ -16,7 +16,8 @@ export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={client}>
       {children}
-      <Toaster position="top-center" />
+      {/* The area is read by a screen reader as its label: without this it is the library's English «Notifications alt+T». */}
+      <Toaster position="top-center" customAriaLabel="Уведомления" />
     </QueryClientProvider>
   );
 }

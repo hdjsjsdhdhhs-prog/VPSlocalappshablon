@@ -6,6 +6,7 @@ import type { ImageKind } from '@/config/images';
 import { publicImageUrl } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import { ImageValidationError, prepareImage } from '../media';
+import { PEER_FOCUS_RING } from './focus-ring';
 
 /**
  * Pick → validate → compress (WebP) → hand the File to `onUpload`. Used for logo, cover,
@@ -18,6 +19,7 @@ export function ImagePicker({
   onUpload,
   onRemove,
   className,
+  describedBy,
 }: {
   path: string | null;
   kind: ImageKind;
@@ -25,6 +27,8 @@ export function ImagePicker({
   onUpload: (file: File) => Promise<void>;
   onRemove?: () => Promise<void>;
   className?: string;
+  /** Id of a note about the picker (read out with its controls); without it the markup is unchanged. */
+  describedBy?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -55,11 +59,21 @@ export function ImagePicker({
           ref={input}
           type="file"
           accept="image/jpeg,image/png,image/webp"
-          className="sr-only"
+          className="peer sr-only"
           aria-label={`${label}: выбрать файл`}
+          aria-describedby={describedBy}
           onChange={(e) => void handle(e.target.files?.[0])}
         />
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => input.current?.click()}>
+        {/* The file input is hidden (1×1): while it has the keyboard focus the button next to it wears the ring of a focused button. */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={PEER_FOCUS_RING}
+          disabled={busy}
+          aria-describedby={describedBy}
+          onClick={() => input.current?.click()}
+        >
           <UploadSimpleIcon aria-hidden /> {busy ? 'Загрузка…' : path ? 'Заменить' : 'Загрузить'}
         </Button>
         {path && onRemove && (

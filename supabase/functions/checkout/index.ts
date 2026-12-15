@@ -2,13 +2,15 @@
 // Creates an order atomically after verifying Telegram initData. The client sends only variant ids and
 // quantities; prices, ownership and stock are resolved in PostgreSQL inside one transaction.
 //
-// Body: { fulfillment, comment, … } → public.create_order_v2 (delivery / pickup). The pre-20261026090000 contract
+// Body: { fulfillment, comment, warehouseId?, … } → public.create_order_v2 (delivery / pickup; warehouseId only matters
+// for a shop with the several-warehouses option and is ignored by SQL otherwise). The pre-20261026090000 contract
 // ({ contact: { name, phone, comment } } → create_order) was removed in 20261030090100 (audit F-03: it stored orders
 // in DEMO shops); such a body is refused before any database call. DEMO shops, per-order size and per-buyer rate
 // limits are enforced in SQL (create_order_v2 + orders trigger), so no caller can skip them.
 import { z } from 'npm:zod@4.6.7';
 import { telegramApiBase } from '../_shared/admin-auth.ts';
 import { serviceClient, verifyTelegramRequest } from '../_shared/auth.ts';
+import { checkoutRequestHash } from '../_shared/checkout-request-hash.ts';
 import { dispatchCustomerNotifications } from '../_shared/customer-notification.ts';
 import { corsHeaders, errorResponse, json, parseDbErrorDetails } from '../_shared/http.ts';
 import { dispatchNotifications } from '../_shared/notify-dispatch.ts';
@@ -18,6 +20,8 @@ const baseShape = {
   idempotencyKey: z.uuid(),
   currency: z.string().regex(/^[A-Z]{3}$/),
   expectedTotalMinor: z.number().int().nonnegative().nullable().optional(),
+  // The warehouse of a shop with the several-warehouses option; a shop without it ignores the value (SQL), so it is no error here.
+  warehouseId: z.uuid().nullish(),
   items: z
     .array(z.object({ variantId: z.uuid(), quantity: z.number().int().min(1).max(99) }))
     .min(1)
@@ -52,6 +56,8 @@ const DB_ERRORS: Record<string, number> = {
   invalid_comment: 400,
   invalid_idempotency_key: 400,
   fulfillment_unavailable: 409,
+  warehouse_required: 409,
+  warehouse_unavailable: 409,
   shop_unavailable: 404,
   shop_demo: 403,
   shop_preview: 403,
@@ -71,21 +77,41 @@ type StockStatus = 'out_of_stock' | 'low_stock' | 'in_stock';
 /**
  * insufficient_stock without the exact quantity (20261102090100): the SQL detail carries `available`, the buyer gets
  * only the public status of each refused variant, read from the generated column product_variants.stock_status.
+ *
+ * With the several-warehouses option (20261208090100) the stock that was checked is the one of the CHOSEN warehouse, so the
+ * status comes from variant_warehouse_stock.stock_status of that warehouse (no row = out_of_stock). That is read only when the
+ * request named a warehouse AND the shop has the option on (shops.multi_warehouse); otherwise the old path stays untouched.
+ * Any read error answers out_of_stock for every variant.
  */
-async function insufficientStockDetails(details: unknown): Promise<Array<{ variant_id: string; stock_status: StockStatus }>> {
+async function insufficientStockDetails(
+  details: unknown,
+  request: { shopSlug: string; warehouseId: string | null },
+): Promise<Array<{ variant_id: string; stock_status: StockStatus }>> {
   const ids = Array.isArray(details)
     ? [...new Set(details.map((d) => (d as { variant_id?: unknown })?.variant_id).filter((id): id is string => typeof id === 'string'))]
     : [];
   if (ids.length === 0) return [];
-  const { data, error } = await serviceClient().from('product_variants').select('id, stock_status').in('id', ids);
+  const db = serviceClient();
+  if (request.warehouseId) {
+    const shop = await db.from('shops').select('id, multi_warehouse').eq('slug', request.shopSlug).maybeSingle();
+    if (shop.error || !shop.data) return ids.map((id) => ({ variant_id: id, stock_status: 'out_of_stock' as const }));
+    if ((shop.data as { multi_warehouse?: boolean }).multi_warehouse) {
+      const { data, error } = await db
+        .from('variant_warehouse_stock')
+        .select('variant_id, stock_status')
+        .eq('shop_id', (shop.data as { id: string }).id)
+        .eq('warehouse_id', request.warehouseId)
+        .in('variant_id', ids);
+      const byVariant = new Map(
+        (error ? [] : (data ?? [])).map((v: { variant_id: string; stock_status: StockStatus }) => [v.variant_id, v.stock_status]),
+      );
+      return ids.map((id) => ({ variant_id: id, stock_status: byVariant.get(id) ?? 'out_of_stock' }));
+    }
+  }
+  const { data, error } = await db.from('product_variants').select('id, stock_status').in('id', ids);
   const byId = new Map((error ? [] : (data ?? [])).map((v: { id: string; stock_status: StockStatus }) => [v.id, v.stock_status]));
   // A variant that vanished meanwhile is simply not available any more.
   return ids.map((id) => ({ variant_id: id, stock_status: byId.get(id) ?? 'out_of_stock' }));
-}
-
-async function sha256Hex(input: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 Deno.serve(async (req) => {
@@ -117,13 +143,18 @@ Deno.serve(async (req) => {
   }
 
   const user = auth.data.user;
-  const canonicalItems = [...body.items]
-    .map((i) => [i.variantId, i.quantity] as const)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const address = body.fulfillment.method === 'delivery' ? body.fulfillment.address : null;
-  const requestHash = await sha256Hex(
-    JSON.stringify({ s: body.shopSlug, i: canonicalItems, f: body.fulfillment.method, a: address, c: body.comment, cur: body.currency }),
-  );
+  const warehouseId = body.warehouseId ?? null;
+  // The warehouse is part of the request only when it is named: a request without one hashes exactly as before.
+  const requestHash = await checkoutRequestHash({
+    shopSlug: body.shopSlug,
+    items: body.items,
+    method: body.fulfillment.method,
+    address,
+    comment: body.comment,
+    currency: body.currency,
+    warehouseId,
+  });
 
   // Probing guard: a buyer who already got too many "not enough stock" answers in this shop is stopped BEFORE the
   // order is attempted, so the answer no longer reveals whether a quantity fits (20261102090100).
@@ -156,6 +187,7 @@ Deno.serve(async (req) => {
     p_comment: body.comment,
     p_expected_currency: body.currency,
     p_expected_total_minor: body.expectedTotalMinor ?? null,
+    p_warehouse_id: warehouseId,
   });
 
   if (error) {
@@ -166,7 +198,7 @@ Deno.serve(async (req) => {
         // Counted for the probing guard; the exact remaining quantity never leaves the server.
         const recorded = await serviceClient().rpc('checkout_record_stock_refusal', { p_shop_slug: body.shopSlug, p_customer_tg_id: user.id });
         if (recorded.error) console.error('checkout_record_stock_refusal failed', recorded.error.code ?? '');
-        details = await insufficientStockDetails(details);
+        details = await insufficientStockDetails(details, { shopSlug: body.shopSlug, warehouseId });
       }
       const res = errorResponse(req, status, error.message, details);
       const retryAfter = (details as { retry_after_sec?: unknown } | null)?.retry_after_sec;

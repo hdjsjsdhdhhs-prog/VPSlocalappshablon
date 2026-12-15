@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node node_modules/tsx/dist/cli.mjs scripts/multi-bridge-session-hook.ts", "timeout": 30 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|create_file_with_contents|mkdir",
+        "hooks": [
+          { "type": "command", "command": "node node_modules/tsx/dist/cli.mjs scripts/multi-bridge-guard.ts", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

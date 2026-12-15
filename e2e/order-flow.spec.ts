@@ -139,7 +139,7 @@ test('regular shop: buyer orders with delivery → owner sees the address → st
   const admin = await adminCtx.newPage();
   await login(admin, owner);
   await admin.getByRole('link', { name: new RegExp(`Live ${run}`) }).first().click();
-  await admin.getByRole('navigation', { name: 'Разделы магазина' }).getByRole('link', { name: 'Заказы', exact: true }).click();
+  await admin.getByRole('navigation', { name: 'Разделы магазина' }).getByRole('link', { name: /^Заказы/ }).click(); // with new orders the name is «Заказы, N новых»
   const card = admin.getByTestId('admin-order').filter({ hasText: `Заказ №${orderNumber}` });
   await expect(card).toContainText('Черника');
   await expect(card.getByTestId('admin-order-fulfillment')).toHaveText('Доставка: ул. Ленина, 10, кв. 5');

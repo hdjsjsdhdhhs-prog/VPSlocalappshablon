@@ -4,16 +4,20 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { CUSTOM_EMOJI_ID_RE, isEmojiIdInput, tgEmojiTag } from '@/domain/bot-welcome';
+import { cn } from '@/lib/utils';
+
+// `touch` (here and below): the page is checked for touch targets, so fields and buttons are 44 px tall on a phone and
+// tablet. Without it the markup is exactly what it was (the «Рассылка» page has not been moved to it yet).
 
 /**
  * Small, collapsed-by-default note on Telegram Premium (custom) emoji: how to add one by its ID and what Telegram
  * allows. Shown where they are supported — the welcome message and broadcasts — and nowhere else.
  */
-export function PremiumEmojiHint({ where }: { where: 'welcome' | 'broadcast' }) {
+export function PremiumEmojiHint({ where, touch = false }: { where: 'welcome' | 'broadcast'; touch?: boolean }) {
   return (
     <details className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="premium-emoji-hint">
-      <summary className="flex cursor-pointer items-center gap-1.5 font-medium text-foreground select-none">
-        <SparkleIcon aria-hidden weight="fill" className="size-3.5 text-[#6ab3f3]" /> Premium Emoji: как добавить
+      <summary className={cn('flex cursor-pointer items-center gap-1.5 font-medium text-foreground select-none', touch && 'max-lg:min-h-11')}>
+        <SparkleIcon aria-hidden weight="fill" className="size-3.5 text-(--brand-telegram-soft)" /> Premium Emoji: как добавить
       </summary>
       <ul className="mt-2 list-disc space-y-1 pl-4">
         <li>
@@ -37,7 +41,7 @@ export function PremiumEmojiHint({ where }: { where: 'welcome' | 'broadcast' }) 
 }
 
 /** "ID + regular emoji → tag": builds <tg-emoji …> and hands it to the caller, which puts it into the message text. */
-export function PremiumEmojiInsert({ onInsert, idPrefix }: { onInsert: (tag: string) => void; idPrefix: string }) {
+export function PremiumEmojiInsert({ onInsert, idPrefix, touch = false }: { onInsert: (tag: string) => void; idPrefix: string; touch?: boolean }) {
   const [id, setId] = useState('');
   const [fallback, setFallback] = useState('');
   const valid = CUSTOM_EMOJI_ID_RE.test(id.trim()) && fallback.trim().length > 0 && fallback.trim().length <= 16 && !/[<>]/.test(fallback);
@@ -49,6 +53,7 @@ export function PremiumEmojiInsert({ onInsert, idPrefix }: { onInsert: (tag: str
         </Label>
         <Input
           id={`${idPrefix}-emoji-id`}
+          className={touch ? 'max-lg:h-11' : undefined}
           inputMode="numeric"
           autoComplete="off"
           placeholder="5368324170671202286"
@@ -65,6 +70,7 @@ export function PremiumEmojiInsert({ onInsert, idPrefix }: { onInsert: (tag: str
         </Label>
         <Input
           id={`${idPrefix}-emoji-fallback`}
+          className={touch ? 'max-lg:h-11' : undefined}
           autoComplete="off"
           placeholder="🔥"
           value={fallback}
@@ -77,7 +83,7 @@ export function PremiumEmojiInsert({ onInsert, idPrefix }: { onInsert: (tag: str
         type="button"
         variant="outline"
         size="sm"
-        className="h-9"
+        className={cn('h-9', touch && 'max-lg:h-11')}
         disabled={!valid}
         onClick={() => {
           onInsert(tgEmojiTag(id, fallback));
@@ -93,7 +99,19 @@ export function PremiumEmojiInsert({ onInsert, idPrefix }: { onInsert: (tag: str
 }
 
 /** Optional icon of an inline button. */
-export function ButtonEmojiField({ id, value, onChange, testId }: { id: string; value: string; onChange: (value: string) => void; testId: string }) {
+export function ButtonEmojiField({
+  id,
+  value,
+  onChange,
+  testId,
+  touch = false,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  testId: string;
+  touch?: boolean;
+}) {
   const invalid = !isEmojiIdInput(value);
   return (
     <div className="space-y-1.5">
@@ -102,6 +120,7 @@ export function ButtonEmojiField({ id, value, onChange, testId }: { id: string; 
       </Label>
       <Input
         id={id}
+        className={touch ? 'max-lg:h-11' : undefined}
         inputMode="numeric"
         autoComplete="off"
         placeholder="Например, 5368324170671202286"

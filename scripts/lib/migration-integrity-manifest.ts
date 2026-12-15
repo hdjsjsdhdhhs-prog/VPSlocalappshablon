@@ -59,6 +59,12 @@ export const MIGRATION_INTEGRITY_MANIFEST = [
     file: '20261113090000_stage_4b_admin_discounts_broadcasts.sql',
     sha256: 'cb59725584e8c50afce6e60c8966743eac336aab55898eff79b23dabd54f15ba',
   },
+  // Stage 5A.
+  { file: '20261202090000_platform_shop_marks.sql', sha256: 'e9ed409ec008d32204199908ec59f9b1ed27ace3ddfde542a833c8806a7dd34a' },
+  // Stage 5B.
+  { file: '20261208090000_warehouses_core.sql', sha256: 'e82298edcaf252b9174d6eeaf13fa770f476d8b39c9e4ca53e6bac1d40572bad' },
+  // Stage 5C.
+  { file: '20261208090100_warehouses_orders.sql', sha256: 'fe65c2febf862c1137481fa674f81803e5dd1f4f0952bf81a67cd9abd08205de' },
 ] as const satisfies readonly MigrationIntegrityEntry[];
 
 export interface MigrationIntegrityEntry {

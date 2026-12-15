@@ -1,0 +1,3 @@
+# Edge Runtime router files are pinned by SHA-256 (infra/supabase/edge-runtime/SHA256SUMS): keep them byte-exact (LF)
+# regardless of core.autocrlf on the checkout machine.
+infra/supabase/edge-runtime/** text eol=lf

@@ -106,7 +106,7 @@ export function ProductPage() {
           <button
             type="button"
             onClick={back}
-            className="glass-panel glass-on-media glass-transition glass-press pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-full pr-4 pl-3 text-sm font-medium hover:border-(--glass-accent-edge)"
+            className="glass-panel glass-on-media glass-transition glass-press pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-(--sf-radius-pill) pr-4 pl-3 text-sm font-medium hover:border-(--glass-accent-edge)"
             data-testid="product-back"
           >
             <ArrowLeftIcon aria-hidden weight="bold" className="size-4" />
@@ -144,7 +144,7 @@ export function ProductPage() {
         <VariantPicker variants={variants} selection={sel} onChange={(s) => { setSelection(s); setQty(1); }} />
 
         <div className="flex items-center gap-3">
-          <QuantityStepper value={Math.min(qty, maxQty)} max={maxQty} onChange={setQty} />
+          <QuantityStepper value={Math.min(qty, maxQty)} max={maxQty} onChange={setQty} itemName={p.name} />
           <Button size="lg" className="h-11 flex-1" disabled={!check.ok} onClick={add} data-testid="add-to-cart">
             <ShoppingCartIcon aria-hidden />
             {check.ok ? 'В корзину' : REASONS[check.reason]}

@@ -7,8 +7,9 @@
 // re-validated right before sendMessage, a failed send is retried with backoff, and a send whose outcome is unknown
 // (the worker died) is not repeated (customer_notify_claim).
 //
-// The message carries only what the buyer already knows about the order: number, items, total and the way of
-// receiving it. No address, no comment, no Telegram id, no name.
+// The message carries only what the buyer already knows about the order: number, items, total, the way of
+// receiving it and, for an order placed at a warehouse, that warehouse (its name and address: a pickup needs them).
+// No delivery address, no comment, no Telegram id, no name.
 import { escapeHtml, formatMinor, type NotificationOrder } from './order-notification.ts';
 import { BotApiError, redactToken, TelegramBotApi } from './telegram-bot-api.ts';
 
@@ -16,14 +17,22 @@ export type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<{ d
 
 /** Telegram limit of a text message; the item list is shortened to stay below it. */
 const MESSAGE_MAX = 4096;
+/** Name and address of the warehouse are shortened to this many characters each (before escaping). */
+const WAREHOUSE_PART_MAX = 200;
+
+const clip = (text: string) => (text.length > WAREHOUSE_PART_MAX ? `${text.slice(0, WAREHOUSE_PART_MAX - 1)}…` : text);
 
 export function formatCustomerOrderMessage(order: NotificationOrder): string {
   const e = escapeHtml;
   const head = ['✅ <b>Ваш заказ оформлен!</b>', '', `<b>Номер заказа:</b> №${order.order_number}`, '<b>Состав заказа:</b>'];
   const method = order.fulfillment_method === 'delivery' ? 'доставка' : order.fulfillment_method === 'pickup' ? 'самовывоз' : null;
+  const warehouseName = order.warehouse?.name?.trim();
+  const warehouseAddress = order.warehouse?.address?.trim();
+  const warehouse = warehouseName ? `${clip(warehouseName)}${warehouseAddress ? ` — ${clip(warehouseAddress)}` : ''}` : null;
   const tail = [
     `<b>Сумма:</b> ${formatMinor(order.total_minor, order.currency)}`,
     ...(method ? [`<b>Способ получения:</b> ${method}`] : []),
+    ...(warehouse ? [`<b>Склад:</b> ${e(warehouse)}`] : []),
     '',
     'Ваш заказ оформлен. Скоро с вами свяжется менеджер для подтверждения заказа.',
   ];

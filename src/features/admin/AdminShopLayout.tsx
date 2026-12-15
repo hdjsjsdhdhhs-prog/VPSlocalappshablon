@@ -1,29 +1,38 @@
-import { ArrowSquareOutIcon, SignOutIcon, StorefrontIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router';
+import { Link, Outlet, useLocation, useParams } from 'react-router';
 import { EmptyState, ErrorState, PageSpinner } from '@/components/state-views';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { queryKeys } from '@/domain/query-keys';
-import { cn } from '@/lib/utils';
 import { AdminShopContext } from './admin-context';
 import { fetchAdminShop } from './api';
-import { signOut } from './auth';
+import { SaveBar, SaveBarProvider } from './save-bar';
+import { AdminBottomNav } from './shell/AdminBottomNav';
+import { AdminHeader } from './shell/AdminHeader';
+import { AdminSidebar } from './shell/AdminSidebar';
+import { ModeChips } from './shell/ModeChips';
+import { shopBasePath } from './shell/sections';
+import { useIsDesktop } from './shell/use-media-query';
 
-const NAV = [
-  { to: '', label: 'Обзор', end: true },
-  { to: 'products', label: 'Товары' },
-  { to: 'categories', label: 'Категории' },
-  { to: 'orders', label: 'Заказы' },
-  { to: 'settings', label: 'Оформление' },
-  { to: 'notifications', label: 'Уведомления' },
-  { to: 'bot', label: 'Подключение бота' },
-  { to: 'broadcast', label: 'Рассылка' },
-];
+/** «Перейти к содержимому»: the first stop of Tab; moves focus to `<main>` (an anchor jump would only change the URL). */
+function SkipLink() {
+  return (
+    <a
+      href="#admin-main"
+      onClick={(e) => {
+        e.preventDefault();
+        document.getElementById('admin-main')?.focus();
+      }}
+      className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:ring-[3px] focus:ring-ring focus:outline-hidden"
+    >
+      Перейти к содержимому
+    </a>
+  );
+}
 
 export function AdminShopLayout() {
   const { slug = '' } = useParams();
-  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const isDesktop = useIsDesktop();
   const shop = useQuery({ queryKey: queryKeys.adminShop(slug), queryFn: () => fetchAdminShop(slug) });
 
   if (shop.isPending) return <PageSpinner />;
@@ -43,53 +52,31 @@ export function AdminShopLayout() {
     );
   }
   const s = shop.data;
+  const onHub = pathname.replace(/\/+$/, '') === shopBasePath(s.slug);
   return (
     <AdminShopContext.Provider value={s}>
-      <div className="mx-auto max-w-6xl px-4 pb-10">
-        <header className="flex flex-wrap items-center gap-3 py-4">
-          <Link to="/admin/shops" className="flex items-center gap-2 font-semibold" aria-label="Мои магазины">
-            <StorefrontIcon aria-hidden className="size-6" />
-          </Link>
-          <h1 className="text-lg font-semibold">{s.name}</h1>
-          <Badge variant={s.mode === 'live' ? 'default' : 'secondary'}>{s.mode === 'live' ? 'Опубликован' : 'Предпросмотр'}</Badge>
-          {s.is_demo && <Badge variant="outline">DEMO</Badge>}
-          <div className="ml-auto flex items-center gap-2">
-            <Button asChild variant="outline" size="sm">
-              <a href={`/s/${s.slug}/`} target="_blank" rel="noreferrer">
-                Витрина <ArrowSquareOutIcon aria-hidden />
-              </a>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={async () => {
-                await signOut();
-                navigate('/admin', { replace: true });
-              }}
-            >
-              <SignOutIcon aria-hidden /> Выйти
-            </Button>
+      <SaveBarProvider>
+        <SkipLink />
+        <div className="flex min-h-dvh">
+          {isDesktop && <AdminSidebar shop={s} />}
+          <div className="min-w-0 flex-1">
+            {/* Under 1024 px the fixed bottom bar must not cover the end of the page. */}
+            <div className="mx-auto w-full max-w-[1120px] px-4 pb-[calc(var(--admin-bottomnav-h)+env(safe-area-inset-bottom)+16px)] md:px-6 lg:px-8 lg:pb-10">
+              <AdminHeader shop={s} isDesktop={isDesktop} />
+              <main id="admin-main" tabIndex={-1} className="outline-none">
+                <SaveBar />
+                {/* The phone header carries no mode chip: on the hub it is the first row of the content. */}
+                {onHub && !isDesktop && <ModeChips shop={s} className="mb-4" />}
+                {/* «К ошибке» looks for invalid fields only inside this block */}
+                <div data-save-scope="">
+                  <Outlet />
+                </div>
+              </main>
+            </div>
           </div>
-        </header>
-        <nav aria-label="Разделы магазина" className="scrollbar-none mb-6 flex gap-1 overflow-x-auto border-b">
-          {NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              end={n.end}
-              className={({ isActive }) =>
-                cn(
-                  '-mb-px border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap',
-                  isActive ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
-                )
-              }
-            >
-              {n.label}
-            </NavLink>
-          ))}
-        </nav>
-        <Outlet />
-      </div>
+        </div>
+        {!isDesktop && <AdminBottomNav shop={s} />}
+      </SaveBarProvider>
     </AdminShopContext.Provider>
   );
 }

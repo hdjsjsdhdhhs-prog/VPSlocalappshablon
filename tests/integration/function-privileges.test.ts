@@ -48,7 +48,7 @@ const EXPECTED: Record<string, Roles> = {
   // Old contract: kept for its signature/grants, but since 20261030090100 it only raises contract_removed.
   'public.create_order(text,bigint,jsonb,jsonb,uuid,text,text,text,text,text,bigint)': r(false, false, true),
   // Fulfillment checkout (20261026090000); the only function that creates orders.
-  'public.create_order_v2(text,bigint,jsonb,jsonb,uuid,text,text,text,text,text,bigint)': r(false, false, true),
+  'public.create_order_v2(text,bigint,jsonb,jsonb,uuid,text,text,text,text,text,bigint,uuid)': r(false, false, true),
   'public.get_customer_orders(text,bigint,uuid,integer)': r(false, false, true),
   'public.set_updated_at()': r(false, false, false),
   // Telegram notifications and platform administration (20261025090000): Edge Functions only. The function
@@ -124,6 +124,18 @@ const EXPECTED: Record<string, Roles> = {
   'public.platform_shop_delete_preview(uuid,uuid)': r(false, false, true),
   'public.platform_shop_delete_challenge(uuid,uuid)': r(false, false, true),
   'public.platform_shop_delete_begin(uuid,uuid,text)': r(false, false, true),
+  // Personal marks of platform admins on shops (20261202090000): platform-admin Edge Function only, aal2 actor re-checked inside.
+  'public.platform_set_shop_mark(uuid,uuid,text)': r(false, false, true),
+  // Several warehouses per shop (20261208090000): owner / manager admin through PostgREST, shop membership re-checked inside.
+  'public.admin_set_multi_warehouse(uuid,boolean)': r(false, true, true),
+  'public.admin_upsert_warehouse(uuid,uuid,text,text,text)': r(false, true, true),
+  'public.admin_set_warehouse_active(uuid,boolean)': r(false, true, true),
+  'public.admin_delete_warehouse(uuid)': r(false, true, true),
+  'public.admin_reorder_warehouses(uuid,uuid[])': r(false, true, true),
+  'public.admin_set_variant_warehouse_stock(uuid,jsonb)': r(false, true, true),
+  'public.admin_add_variant_warehouse_stock(uuid,uuid,integer)': r(false, true, true),
+  'public.admin_transfer_variant_stock(uuid,uuid,uuid,integer)': r(false, true, true),
+  'public.admin_variant_warehouse_stock(uuid)': r(false, true, true),
 };
 
 /** Functions that existed on the hosted project when the hardening migration was written (17.10.2026). */
@@ -245,7 +257,7 @@ function forgedCreateOrderArgs(tgId: number, fn: (typeof CREATE_ORDER_RPCS)[numb
   };
   return fn === 'create_order'
     ? { ...common, p_contact_name: 'Forged', p_contact_phone: '' }
-    : { ...common, p_fulfillment_method: 'pickup', p_delivery_address: '' };
+    : { ...common, p_fulfillment_method: 'pickup', p_delivery_address: '', p_warehouse_id: randomUUID() };
 }
 
 async function ordersOf(tgId: number) {
@@ -270,7 +282,7 @@ describe('EXECUTE privileges per PostgreSQL role', () => {
   it('the migration fixes the hosted state (hosted default privileges + direct grants to anon/authenticated)', () => {
     const migration = readFileSync(FIX_MIGRATION, 'utf8');
     expect(migration).not.toContain('$it_mig$');
-    // Reproduces what the remote dump of xcbugcjmddtubytpvffa showed on 17.10.2026, then applies the
+    // Reproduces what the remote dump of the original hosted project showed on 17.10.2026, then applies the
     // fix migration on top of it. Everything is rolled back.
     const res = localSqlRolledBack<{ before: Record<string, boolean>; matrix: Record<string, Roles>; probe: Record<string, unknown> }>(`
       alter default privileges for role postgres in schema public grant all on functions to anon, authenticated, service_role;

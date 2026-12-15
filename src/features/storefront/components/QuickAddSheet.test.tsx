@@ -101,12 +101,23 @@ describe('QuickAddSheet', () => {
     expect(screen.getByRole('radio', { name: /Черника/ })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('radio', { name: /Мята/ })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByTestId('quick-price')).toHaveTextContent(/^690\s?₽$/);
-    await userEvent.click(screen.getByRole('button', { name: 'Увеличить' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Увеличить количество: Noir Salt 30 мл' }));
     await userEvent.click(confirmBtn());
     expect(lines()).toEqual([
       expect.objectContaining({ variantId: 'c', productId: 'p1', variantLabel: 'Черника', unitPriceMinor: 69000, quantity: 2 }),
     ]);
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('the quantity buttons are named after the product only — the chosen flavor is next to them and not in the name', async () => {
+    const { sheet } = open(make([v('a', 'Мята', null, 3), v('c', 'Черника', null, 8)]));
+    await userEvent.click(screen.getByRole('radio', { name: /Черника/ }));
+    const more = within(sheet).getByRole('button', { name: 'Увеличить количество: Noir Salt 30 мл' });
+    const less = within(sheet).getByRole('button', { name: 'Уменьшить количество: Noir Salt 30 мл' });
+    expect(less).toBeDisabled();
+    await userEvent.click(more);
+    expect(less).toBeEnabled();
+    expect(within(sheet).queryByRole('button', { name: /^(Увеличить|Уменьшить)$/ })).not.toBeInTheDocument();
   });
 
   it('a repeated add of the same variant merges into one line (existing cart behaviour)', async () => {

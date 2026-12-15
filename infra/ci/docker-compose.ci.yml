@@ -1,0 +1,102 @@
+# Override for the ISOLATED CI stack (compose project `vpslocalappshablon-ci`, directory /opt/vpslocalappshablon/ci-stack).
+# Purpose: run the repository's integration test suite against the same pinned images as production without touching the
+# real database. Nothing here may share a container name, volume, network, port or data directory with the live stack.
+#
+# Container names of db / functions follow the Supabase CLI convention (supabase_db_<project_id>,
+# supabase_edge_runtime_<project_id>), because the test helpers derive them from supabase/config.toml
+# (scripts/lib/local-stack.ts). Every other container gets a vpslocalappshablon-ci- prefix.
+#
+# RESOURCE BUDGET of the CI stack (the 8 services `ci-stack.sh up` starts), on the shared 4 vCPU / 7.9 GB host. These caps apply
+# to the CI project only (this file is merged only with `-p vpslocalappshablon-ci`); the live containers are not affected.
+#   CPU ceilings (`cpus` = CFS quota, a hard ceiling, so their sum bounds the stack):
+#     db 0.60 + functions 0.40 + storage 0.10 + rest 0.10 + auth 0.10 + api-gw 0.10 + meta 0.15 + mailpit 0.05 = 1.60 vCPU
+#     meta got 0.15 (was 0.05): at 0.05 postgres-meta needed ~5 minutes to start listening and its own healthcheck (a fresh `node`
+#     process, ~1 CPU-second per probe) could not finish inside the 5 s timeout, so Docker reported it unhealthy although it was
+#     alive. db and functions gave up 0.05 each for it; the sum is unchanged.
+#     The test runner (vitest + supabase CLI, NOT in Docker) gets the remaining 0.40 vCPU: `ci-stack.sh test` re-executes itself
+#     under `systemd-run --scope -p CPUQuota=40%` and verifies the cgroup (`nice` does not cap CPU and is never a substitute).
+#     Total CI budget = 1.60 + 0.40 = 2.0 vCPU; the live stack keeps >= 2 of the 4 vCPU. The budget is the SUM of the ceilings of
+#     the services that can run together, not the ceiling of any single container.
+#   RAM ceilings (`mem_limit`): db 1g + functions 768m + storage 512m + auth 384m + rest 384m + meta 256m + api-gw 256m
+#     + mailpit 128m = 3712 MiB. `memswap_limit` equals `mem_limit`: a CI container cannot push into the host's 512 MB swap.
+#     The db is 1 GiB with shared_buffers = 256MB (PG_SHARED_BUFFERS in the CI .env, enforced by ci-stack.sh check_ci_env).
+#   studio and caddy are NOT part of the CI budget: they sit in the profile `ci-disabled`, which nothing enables, so neither
+#   `ci-stack.sh` nor a plain `up` starts them (starting one by hand means naming it explicitly, which is not part of any CI flow).
+#
+# This file is installed into ci-stack/ ONLY by `ci-stack.sh up` (prepare), from incoming/docker-compose.ci.yml after its SHA-256 matches
+# incoming/docker-compose.ci.yml.sha256 (written by ci-sync-src.sh). Every compose call re-verifies it. scripts/lib/ci-stack.test.ts
+# checks the budget above against this file.
+services:
+  db:
+    container_name: supabase_db_vpslocalappshablon
+    # The integration helpers (scripts/lib/local-stack.ts: `docker port <db> 5432/tcp`) require the DB of the stack under test to
+    # be published on the loopback, like the Supabase CLI does. CI stack ONLY, 127.0.0.1 only; the live database never has a port.
+    ports:
+      - "127.0.0.1:54422:5432"
+    # Fixed here (wins over DB_MEMORY_LIMIT of the base file), so the cap does not depend on the CI .env.
+    cpus: 0.60
+    mem_limit: 1g
+    memswap_limit: 1g
+  auth:
+    container_name: vpslocalappshablon-ci-auth
+    cpus: 0.10
+    memswap_limit: 384m
+  rest:
+    container_name: vpslocalappshablon-ci-rest
+    cpus: 0.10
+    memswap_limit: 384m
+  storage:
+    container_name: vpslocalappshablon-ci-storage
+    cpus: 0.10
+    memswap_limit: 512m
+  meta:
+    container_name: vpslocalappshablon-ci-meta
+    cpus: 0.15
+    memswap_limit: 256m
+    # The base file defines no healthcheck for meta (it comes from the image: same command, interval 5s, timeout 5s, start_period 0).
+    # Same probe as the image's: the REAL /health endpoint must answer HTTP 200, otherwise the check fails. Only the timing is adapted
+    # to the CPU ceiling: a probe is a new `node` process (~1 CPU-second), so
+    #   timeout 15s       - a probe needs ~7 s of wall time at 0.15 vCPU; 15 s leaves room, a hung service still fails every probe;
+    #   start_period 180s - failures during the first 3 minutes do not count (the first start under the ceiling is slow); a first
+    #                       success makes the container healthy immediately;
+    #   interval 30s      - at 5 s the probes alone would eat more than half of the 0.15 vCPU ceiling and starve meta itself;
+    #   retries 3         - unchanged: three consecutive failed probes mark the container unhealthy.
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8080/health').then((r) => {if (r.status !== 200) throw new Error(r.status)})\""]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 180s
+  studio:
+    container_name: vpslocalappshablon-ci-studio
+    profiles: ["ci-disabled"]
+    cpus: 0.20
+    memswap_limit: 768m
+  api-gw:
+    container_name: vpslocalappshablon-ci-envoy
+    cpus: 0.10
+    memswap_limit: 256m
+  caddy:
+    container_name: vpslocalappshablon-ci-caddy
+    profiles: ["ci-disabled"]
+    cpus: 0.05
+    memswap_limit: 128m
+  mailpit:
+    container_name: vpslocalappshablon-ci-mailpit
+    cpus: 0.05
+    memswap_limit: 128m
+  functions:
+    container_name: supabase_edge_runtime_vpslocalappshablon
+    # Fixed here (the base file reads FUNCTIONS_MEMORY_LIMIT); equals the value the CI .env has used so far.
+    cpus: 0.40
+    mem_limit: 768m
+    memswap_limit: 768m
+    # Reaches the mock Telegram Bot API that runs on the host (172.30.0.1:54390), never the real Telegram.
+    networks:
+      - default
+      - telegram_mock
+
+networks:
+  telegram_mock:
+    external: true
+    name: vpslocalappshablon-ci-telegram-mock

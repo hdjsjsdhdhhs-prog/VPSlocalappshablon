@@ -1,5 +1,6 @@
 import { LOW_STOCK_MAX, type StockStatus } from '@/domain/stock';
 import { MAX_LINE_QUANTITY } from '@/domain/variants';
+import { fitCartToWarehouse, type FitReport } from './warehouse-fit';
 
 /**
  * Per-shop cart persisted in localStorage for UX only. The server re-validates every line
@@ -152,6 +153,25 @@ export const cartStore = {
       })
       .filter((l) => l.quantity > 0);
     write(shopId, next);
+  },
+
+  /**
+   * Fits the cart to the stock statuses of the warehouse the buyer moved to (see fitCartToWarehouse: no entry = out of stock). It
+   * works on the lines the cart has NOW, and only on those of `checkedVariantIds` — what was asked of the server; a line added while
+   * the answer was on its way was not asked about and is left alone. Writes only when something changed. Returns what changed.
+   */
+  fitToWarehouse(shopId: string, statuses: Readonly<Record<string, StockStatus>>, checkedVariantIds: readonly string[]): FitReport {
+    const checked = new Set(checkedVariantIds);
+    const current = read(shopId);
+    const { lines: fitted, report } = fitCartToWarehouse(current.filter((l) => checked.has(l.variantId)), statuses);
+    if (report.removed.length === 0 && report.reduced.length === 0) return report;
+    const byVariant = new Map(fitted.map((l) => [l.variantId, l]));
+    // Same order as before; lines that were not checked pass through as they are.
+    write(
+      shopId,
+      current.flatMap((l) => (checked.has(l.variantId) ? (byVariant.get(l.variantId) ?? []) : [l])),
+    );
+    return report;
   },
 
   /** Test helper. */

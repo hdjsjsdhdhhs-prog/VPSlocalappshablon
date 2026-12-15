@@ -177,7 +177,7 @@ export function BottomNav({ slug, cartCount }: { slug: string; cartCount: number
                     <Icon aria-hidden weight={isActive ? 'fill' : 'regular'} className="size-6" />
                     {!!badge && (
                       <span
-                        className="absolute top-0 right-1.5 min-w-5 rounded-full bg-primary px-1 text-center text-[11px] leading-5 font-semibold text-primary-foreground shadow-[0_0_0_2px_var(--card)]"
+                        className="absolute top-0 right-1.5 min-w-5 rounded-(--sf-radius-pill) bg-primary px-1 text-center text-[11px] leading-5 font-semibold text-primary-foreground shadow-[0_0_0_2px_var(--card)]"
                         data-testid="cart-count"
                       >
                         {badge > 99 ? '99+' : badge}

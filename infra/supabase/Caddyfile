@@ -1,0 +1,60 @@
+# Public entry point of the VPS platform. Two hosts, configured by .env (never hard-coded here):
+#   {$APP_DOMAIN}  - Mini App + admin panel (static SPA from ./www)
+#   {$API_DOMAIN}  - API: ONLY the allow-listed paths below are forwarded to the internal gateway (api-gw)
+# Studio, postgres-meta, PostgREST internals, Realtime, GoTrue admin and the S3 endpoint are NOT reachable from here.
+
+(security_headers) {
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000"
+	}
+}
+
+{$APP_DOMAIN} {
+	import security_headers
+	encode zstd gzip
+	# ./www/current is a symlink to ./www/releases/<id> (infra/scripts/deploy-frontend.sh swaps it atomically).
+	root * /srv/app/current
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@spa not path /assets/*
+	header @spa Cache-Control "no-cache"
+
+	# SPA fallback (same as public/_redirects "/* /index.html 200"); real files (assets, favicon) win.
+	try_files {path} /index.html
+	file_server
+}
+
+{$API_DOMAIN} {
+	import security_headers
+	encode zstd gzip
+
+	# Storage limit is 50 MiB (FILE_SIZE_LIMIT); anything bigger is refused before reaching the gateway.
+	request_body {
+		max_size 55MB
+	}
+
+	# Defence in depth: never public even though they need a service key anyway.
+	@blocked path /auth/v1/admin /auth/v1/admin/* /auth/v1/sso/* /auth/v1/saml/* /storage/v1/s3 /storage/v1/s3/*
+	handle @blocked {
+		respond "not found" 404
+	}
+
+	@supabase_api path /auth/v1/* /rest/v1/* /storage/v1/*
+	handle @supabase_api {
+		reverse_proxy api-gw:8000
+	}
+
+	# Edge Functions: allow-list of exactly the six functions of this app (never `_shared`, `main`, `hello`).
+	@functions path /functions/v1/checkout /functions/v1/checkout/* /functions/v1/my-orders /functions/v1/my-orders/* /functions/v1/notification-settings /functions/v1/notification-settings/* /functions/v1/platform-admin /functions/v1/platform-admin/* /functions/v1/bot-connection /functions/v1/bot-connection/* /functions/v1/telegram-webhook /functions/v1/telegram-webhook/*
+	handle @functions {
+		reverse_proxy api-gw:8000
+	}
+
+	handle {
+		respond "not found" 404
+	}
+}

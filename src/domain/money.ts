@@ -37,6 +37,16 @@ export function formatMoney(minor: number, currency: string, locale = 'ru-RU'): 
   return f.format(minor / 100);
 }
 
+/** The currency sign as the locale writes it («₽», «$», «₸»); the code itself when the runtime knows no sign for it. */
+export function currencySymbol(currency: string, locale = 'ru-RU'): string {
+  try {
+    const part = new Intl.NumberFormat(locale, { style: 'currency', currency }).formatToParts(0).find((p) => p.type === 'currency');
+    return part?.value ?? currency;
+  } catch {
+    return currency;
+  }
+}
+
 /** Parses user input like "1 290,50" into minor units. Returns null when invalid. */
 export function parseMoneyInput(input: string): number | null {
   const normalized = input.replace(/\s/g, '').replace(',', '.');

@@ -1,0 +1,57 @@
+{
+  "lanes": {
+    "db": {
+      "title": "База и серверный код: миграции, RLS, Edge-функции, интеграционные тесты на CI-стеке",
+      "allow": [
+        "supabase/**",
+        "infra/**",
+        "tests/integration/**",
+        "src/lib/database.types.ts",
+        "scripts/lib/migration-*.ts",
+        "scripts/lib/migration-*.test.ts",
+        "scripts/vps-*.ts",
+        "docs/**"
+      ]
+    },
+    "admin": {
+      "title": "Интерфейс админки: страницы, формы, клиент данных, чистая логика экранов",
+      "allow": [
+        "src/features/admin/**",
+        "src/features/cart/**",
+        "src/components/**",
+        "src/domain/**",
+        "src/lib/**",
+        "src/app/**",
+        "src/main.tsx",
+        "src/styles/**",
+        "scripts/ui-shots/**",
+        "agent-bridge/reports/shots/**"
+      ]
+    },
+    "store": {
+      "title": "Витрина мини-аппа: страницы, компоненты, варианты, корзина",
+      "allow": [
+        "src/features/storefront/**",
+        "src/features/cart/**",
+        "src/components/**",
+        "src/domain/**",
+        "src/lib/**",
+        "src/app/**",
+        "src/styles/**",
+        "scripts/ui-shots/**",
+        "agent-bridge/reports/shots/**"
+      ]
+    },
+    "tests": {
+      "title": "Тесты: юнит, интеграционные и e2e по контракту из задачи (код других lane не правит)",
+      "allow": ["**/*.test.ts", "**/*.test.tsx", "tests/**", "e2e/**"]
+    }
+  },
+  "resources": {
+    "ci-stack": "Единственный CI-стек на VPS (infra/scripts/ci-stack.sh, CPUQuota=40%): up/test/stop одновременно двумя задачами нельзя",
+    "vps-write": "Любая запись на рабочий VPS (миграции, release.sh, учётки, DEMO): строго по одной, только из «Постоянного разрешения» старого GOALS.md",
+    "shots": "Харнесс pnpm ui:shots: порт Vite 5193 зашит в scripts/ui-shots/run.ts, два прогона одновременно сталкиваются",
+    "deps": "package.json и pnpm-lock.yaml: установка зависимостей меняет общий lock-файл и node_modules",
+    "manifest": "Манифест миграций (infra/migrations.sha256, scripts/lib/migration-plan.ts и связанные тесты)"
+  }
+}

@@ -1,15 +1,17 @@
-import { ShieldCheckIcon } from '@phosphor-icons/react';
+import { CopyIcon, ShieldCheckIcon } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
+import { toast } from 'sonner';
 import { ErrorState, PageSpinner } from '@/components/state-views';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { queryKeys } from '@/domain/query-keys';
 import { signOut, useSession } from '../auth';
+import { AuthFrame } from '../components/AuthFrame';
+import { copyText } from '../copy-text';
 import { enrollTotp, listTotpFactors, MFA_REQUIRED_TEXT, useAssurance, verifyTotp } from '../mfa';
 import { useIsPlatformAdmin } from '../use-platform-admin';
 
@@ -37,6 +39,7 @@ function CodeForm({ factorId, onVerified, submitLabel }: { factorId: string; onV
           maxLength={6}
           value={code}
           onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+          className="h-12 text-center text-2xl tracking-[0.4em] tabular-nums md:text-2xl"
           data-testid="mfa-code"
         />
       </div>
@@ -45,10 +48,32 @@ function CodeForm({ factorId, onVerified, submitLabel }: { factorId: string; onV
           <AlertDescription data-testid="mfa-error">Код не подошёл или устарел. Введите текущий код из приложения.</AlertDescription>
         </Alert>
       )}
-      <Button type="submit" className="w-full" disabled={code.length !== 6 || verify.isPending} data-testid="mfa-submit">
+      <Button type="submit" className="h-11 w-full" disabled={code.length !== 6 || verify.isPending} data-testid="mfa-submit">
         {verify.isPending ? 'Проверяем…' : submitLabel}
       </Button>
     </form>
+  );
+}
+
+/** The key of the authenticator in a frame of its own with «Скопировать ключ»: on a phone the QR cannot be scanned from the same screen. */
+function SecretKey({ secret }: { secret: string }) {
+  return (
+    <div className="space-y-2">
+      <p className="rounded-lg border bg-muted/40 p-3 text-center font-mono text-sm break-all select-all" data-testid="mfa-secret">
+        {secret}
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        className="h-11 w-full"
+        onClick={async () => {
+          if (await copyText(secret)) toast.success('Ключ скопирован');
+          else toast.error('Не удалось скопировать. Выделите ключ вручную.');
+        }}
+      >
+        <CopyIcon aria-hidden /> Скопировать ключ
+      </Button>
+    </div>
   );
 }
 
@@ -63,7 +88,7 @@ function Enroll({ onVerified, label }: { onVerified: () => void; label: string }
             <AlertDescription>Не удалось начать настройку. Повторите попытку.</AlertDescription>
           </Alert>
         )}
-        <Button className="w-full" onClick={() => enroll.mutate()} disabled={enroll.isPending} data-testid="mfa-enroll">
+        <Button className="h-11 w-full" onClick={() => enroll.mutate()} disabled={enroll.isPending} data-testid="mfa-enroll">
           {enroll.isPending ? 'Готовим…' : label}
         </Button>
       </div>
@@ -75,9 +100,7 @@ function Enroll({ onVerified, label }: { onVerified: () => void; label: string }
         Отсканируйте QR-код приложением-аутентификатором (Google Authenticator, 1Password, Aegis и т. п.) или введите ключ вручную.
       </p>
       <img src={enroll.data.qrCode} alt="QR-код для приложения-аутентификатора" className="mx-auto size-44 rounded-lg bg-white p-2" />
-      <p className="text-center font-mono text-xs break-all select-all" data-testid="mfa-secret">
-        {enroll.data.secret}
-      </p>
+      <SecretKey secret={enroll.data.secret} />
       <CodeForm factorId={enroll.data.factorId} onVerified={onVerified} submitLabel="Подтвердить и включить" />
     </div>
   );
@@ -110,65 +133,57 @@ export function MfaPage() {
   const isAal2 = aal.data.currentLevel === 'aal2';
 
   return (
-    <main className="flex min-h-dvh items-center justify-center p-4">
-      <Card className="w-full max-w-sm" data-testid="mfa-page">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <ShieldCheckIcon aria-hidden /> Двухфакторная защита
-          </CardTitle>
-          <CardDescription>{MFA_REQUIRED_TEXT}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {isAal2 ? (
-            <>
-              <p className="text-sm" data-testid="mfa-status">
-                Включена. Подключено аутентификаторов: {verified.length}.
-              </p>
-              {addingBackup ? (
-                <Enroll
-                  label="Добавить резервный аутентификатор"
-                  onVerified={() => {
-                    setAddingBackup(false);
-                    void factors.refetch();
-                  }}
-                />
-              ) : (
-                <Button variant="outline" className="w-full" onClick={() => setAddingBackup(true)} data-testid="mfa-add-backup">
-                  Добавить резервный аутентификатор
-                </Button>
-              )}
-              <Button className="w-full" onClick={() => void done()} data-testid="mfa-continue">
-                Перейти к магазинам платформы
+    <AuthFrame title="Двухфакторная защита" description={MFA_REQUIRED_TEXT} icon={ShieldCheckIcon} testId="mfa-page">
+      <div className="space-y-4">
+        {isAal2 ? (
+          <>
+            <p className="text-sm" data-testid="mfa-status">
+              Включена. Подключено аутентификаторов: {verified.length}.
+            </p>
+            {addingBackup ? (
+              <Enroll
+                label="Добавить резервный аутентификатор"
+                onVerified={() => {
+                  setAddingBackup(false);
+                  void factors.refetch();
+                }}
+              />
+            ) : (
+              <Button variant="outline" className="h-11 w-full" onClick={() => setAddingBackup(true)} data-testid="mfa-add-backup">
+                Добавить резервный аутентификатор
               </Button>
-            </>
-          ) : verified.length > 0 ? (
-            <>
-              <p className="text-sm text-muted-foreground">Введите шестизначный код из приложения-аутентификатора.</p>
-              <CodeForm factorId={verified[0]!.id} onVerified={() => void done()} submitLabel="Войти" />
-            </>
-          ) : (
-            <>
-              <p className="text-sm text-muted-foreground">
-                Подключите приложение-аутентификатор. До подтверждения кода раздел платформы и данные магазинов недоступны.
-              </p>
-              <Enroll label="Настроить аутентификатор" onVerified={() => void done()} />
-            </>
-          )}
-          <p className="text-xs text-muted-foreground" data-testid="mfa-recovery">
-            {RECOVERY_TEXT}
-          </p>
-          <Button
-            variant="ghost"
-            className="w-full"
-            onClick={async () => {
-              await signOut();
-              navigate('/admin', { replace: true });
-            }}
-          >
-            Выйти
-          </Button>
-        </CardContent>
-      </Card>
-    </main>
+            )}
+            <Button className="h-11 w-full" onClick={() => void done()} data-testid="mfa-continue">
+              Перейти к магазинам платформы
+            </Button>
+          </>
+        ) : verified.length > 0 ? (
+          <>
+            <p className="text-sm text-muted-foreground">Введите шестизначный код из приложения-аутентификатора.</p>
+            <CodeForm factorId={verified[0]!.id} onVerified={() => void done()} submitLabel="Войти" />
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Подключите приложение-аутентификатор. До подтверждения кода раздел платформы и данные магазинов недоступны.
+            </p>
+            <Enroll label="Настроить аутентификатор" onVerified={() => void done()} />
+          </>
+        )}
+        <p className="text-xs text-muted-foreground" data-testid="mfa-recovery">
+          {RECOVERY_TEXT}
+        </p>
+        <Button
+          variant="ghost"
+          className="h-11 w-full"
+          onClick={async () => {
+            await signOut();
+            navigate('/admin', { replace: true });
+          }}
+        >
+          Выйти
+        </Button>
+      </div>
+    </AuthFrame>
   );
 }

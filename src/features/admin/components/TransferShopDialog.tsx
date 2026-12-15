@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DIALOG_SCROLL } from './platform-shop-classes';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AdminApiError, platformApi, type PlatformShop, type PlatformUser, type TransferResult } from '../functions-api';
@@ -67,7 +68,7 @@ export function TransferShopDialog({ shop, open, onOpenChange }: { shop: Platfor
 
   return (
     <Dialog open={open} onOpenChange={reset}>
-      <DialogContent data-testid="transfer-dialog">
+      <DialogContent data-testid="transfer-dialog" className={DIALOG_SCROLL}>
         <DialogHeader>
           <DialogTitle>Передать «{shop.name}»</DialogTitle>
           <DialogDescription>
@@ -110,8 +111,9 @@ export function TransferShopDialog({ shop, open, onOpenChange }: { shop: Platfor
                     setUser(undefined);
                   }}
                   placeholder="client@example.com"
+                  className="max-lg:h-11"
                 />
-                <Button type="submit" variant="outline" disabled={!email.trim() || find.isPending}>
+                <Button type="submit" variant="outline" className="max-lg:h-11" disabled={!email.trim() || find.isPending}>
                   {find.isPending ? 'Ищем…' : 'Найти'}
                 </Button>
               </div>
@@ -170,13 +172,13 @@ export function TransferShopDialog({ shop, open, onOpenChange }: { shop: Platfor
 
         <DialogFooter>
           {result ? (
-            <Button onClick={() => reset(false)}>Готово</Button>
+            <Button className="max-lg:h-11" onClick={() => reset(false)}>Готово</Button>
           ) : (
             <>
-              <Button variant="ghost" onClick={() => reset(false)}>
+              <Button variant="ghost" className="max-lg:h-11" onClick={() => reset(false)}>
                 Отмена
               </Button>
-              <Button disabled={!user || !!ineligible || transfer.isPending} onClick={() => transfer.mutate()} data-testid="transfer-confirm">
+              <Button className="max-lg:h-11" disabled={!user || !!ineligible || transfer.isPending} onClick={() => transfer.mutate()} data-testid="transfer-confirm">
                 {transfer.isPending ? 'Передаём…' : 'Передать магазин'}
               </Button>
             </>

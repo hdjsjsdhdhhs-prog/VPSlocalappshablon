@@ -100,6 +100,16 @@ describe('ProductPage: one price per product', () => {
       ['Золото', 249000],
     ]);
   });
+
+  it('the quantity buttons are named after the product, and a chosen flavor does not change their names', async () => {
+    renderAt(['/s/demo/product/p1']);
+    expect(screen.getByRole('button', { name: 'Увеличить количество: Noir Salt 30 мл' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Уменьшить количество: Noir Salt 30 мл' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Черника' }));
+    expect(screen.getByRole('button', { name: 'Увеличить количество: Noir Salt 30 мл' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Уменьшить количество: Noir Salt 30 мл' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Увеличить|Уменьшить)$/ })).not.toBeInTheDocument();
+  });
 });
 
 describe('ProductPage back button', () => {

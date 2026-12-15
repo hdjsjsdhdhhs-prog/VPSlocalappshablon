@@ -1,315 +1,146 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { toast } from 'sonner';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
-import { queryKeys } from '@/domain/query-keys';
-import {
-  DEFAULT_TELEGRAM_CHANNEL_LABEL,
-  normalizeTelegramChannelUrl,
-  TELEGRAM_CHANNEL_LABEL_MAX,
-  telegramChannelLabel,
-} from '@/domain/telegram-link';
-import { shopInformationSchema, shopSettingsSchema } from '@/domain/tenant-config';
-import { parseTheme, THEME_COLOR_KEYS, themeContrastIssues, themeSchema, themeToCssVars, type ShopTheme, type ThemeColorKey } from '@/domain/theme';
+import { useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { THEME_COLOR_KEYS, themeContrastIssues, type ShopTheme, type ThemeColorKey } from '@/domain/theme';
+import { applyPreset, defaultRoundedRadius, isCustomTheme, resolveBasePreset, switchMode, toRounded, toSharp, type ThemeMode, type ThemePreset } from '@/domain/theme-presets';
+import { cn } from '@/lib/utils';
 import { useAdminShop } from '../admin-context';
 import { updateShopSettings } from '../api';
-import { ImagePicker } from '../components/ImagePicker';
-import { removeImageIfUnused, uploadShopImage } from '../media';
+import { SegmentedControl } from '../components/SegmentedControl';
+import { buildDesignPatch, designFormFromShop, isDesignFormDirty, type DesignAppearance, type DesignFormState } from '../design-form';
+import { isValidHexColor, refreshShopQueries, settingsSaveHint } from '../form-utils';
+import { LivePreview } from '../preview/LivePreview';
+import { useSaveBar } from '../save-bar';
+import { CatalogSection } from './design/CatalogSection';
+import { CategoriesSection } from './design/CategoriesSection';
+import { ColorsSection } from './design/ColorsSection';
+import { HeaderSection } from './design/HeaderSection';
+import { RadiusSection } from './design/RadiusSection';
+import { ThemeSection } from './design/ThemeSection';
 
-const COLOR_LABELS: Record<ThemeColorKey, string> = {
-  background: 'Фон',
-  foreground: 'Текст',
-  card: 'Карточки',
-  cardForeground: 'Текст карточек',
-  primary: 'Основной (кнопки)',
-  primaryForeground: 'Текст на основном',
-  accent: 'Акцент',
-  accentForeground: 'Текст на акценте',
-  muted: 'Приглушённый фон',
-  mutedForeground: 'Второстепенный текст',
-  border: 'Границы',
-};
+type ScreenTab = 'settings' | 'preview';
+const SCREEN_TABS = [
+  { value: 'settings', label: 'Настройки' },
+  { value: 'preview', label: 'Предпросмотр' },
+] as const;
 
-const INFO_LABELS = { address: 'Адрес', hours: 'Часы работы', delivery: 'Получение', payment: 'Оплата', phone: 'Телефон', telegram: 'Telegram' } as const;
-// `settings.showFeatured` is still stored (strict schema, existing data) but the storefront has no featured block anymore.
-const SETTINGS_LABELS = { showCategories: 'Показывать категории', showInfo: 'Показывать блок «О магазине»' } as const;
-
-function ThemePreview({ theme, name }: { theme: ShopTheme; name: string }) {
-  return (
-    <div style={themeToCssVars(theme) as React.CSSProperties} className="space-y-3 rounded-lg border bg-background p-4 text-foreground" aria-label="Предпросмотр темы">
-      <p className="font-semibold">{name}</p>
-      <div className="rounded-lg border bg-card p-3 text-card-foreground">
-        <p className="text-sm">Карточка товара</p>
-        <p className="text-xs text-muted-foreground">Второстепенный текст</p>
-      </div>
-      <div className="flex gap-2">
-        <span className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground">В корзину</span>
-        <span className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-foreground">Акцент</span>
-      </div>
-    </div>
-  );
-}
-
+/**
+ * «Оформление»: the theme (light / dark and ten ready-made themes), the corner rounding, the storefront variants (header, title
+ * font, categories, catalog) and the 11 colours in a fold-out block, plus the live preview of the storefront. Saves `theme_config`,
+ * and `settings.appearance` (only the keys that differ from the defaults, and `themeBase` while the theme is «Своя»).
+ * The preview is a column on the right from 1024 px; below it the segment «Настройки | Предпросмотр» swaps the two (the hidden
+ * one stays mounted, so nothing typed is lost).
+ */
 export function SettingsPage() {
   const shop = useAdminShop();
   const qc = useQueryClient();
-  const [name, setName] = useState(shop.name);
-  const [description, setDescription] = useState(shop.description);
-  const [fulfillment, setFulfillment] = useState({
-    delivery_enabled: shop.delivery_enabled,
-    pickup_enabled: shop.pickup_enabled,
-    pickup_instructions: shop.pickup_instructions,
-  });
-  const noFulfillment = !fulfillment.delivery_enabled && !fulfillment.pickup_enabled;
-  const [theme, setTheme] = useState<ShopTheme>(() => parseTheme(shop.theme_config));
-  const [info, setInfo] = useState(() => shopInformationSchema.parse(shopInformationSchema.safeParse(shop.info).data ?? {}));
-  const [settings, setSettings] = useState(() => shopSettingsSchema.parse(shopSettingsSchema.safeParse(shop.settings).data ?? {}));
-  // An empty stored label means "default text", so the owner sees (and can edit) the actual button text.
-  const [channelLabel, setChannelLabel] = useState(() => telegramChannelLabel(info.telegramChannelLabel));
-  const channelUrl = info.telegramChannelUrl;
-  const channelUrlInvalid = !!channelUrl.trim() && !normalizeTelegramChannelUrl(channelUrl);
+  // The first values come from the stored row; «dirty» is always judged against the CURRENT stored row (below).
+  const [initial] = useState(() => designFormFromShop(shop));
+  const [theme, setTheme] = useState<ShopTheme>(initial.theme);
+  const [themeBase, setThemeBase] = useState<string | null>(initial.themeBase);
+  const [appearance, setAppearance] = useState<DesignAppearance>(initial.appearance);
+  // The last non-zero radius: «Прямой» → «Скруглённый» brings it back. Not part of the form; the save bar does not touch it.
+  const [lastRadius, setLastRadius] = useState(initial.theme.radius > 0 ? initial.theme.radius : defaultRoundedRadius);
+  const [colorsOpen, setColorsOpen] = useState(false);
+  const [tab, setTab] = useState<ScreenTab>('settings');
   const issues = themeContrastIssues(theme);
 
-  const refresh = async () => {
-    await qc.invalidateQueries({ queryKey: queryKeys.adminShop(shop.slug) });
-    await qc.invalidateQueries({ queryKey: queryKeys.shop(shop.slug) });
+  const base = resolveBasePreset(theme, themeBase);
+  const custom = isCustomTheme(theme, base);
+
+  const saved = useMemo(() => designFormFromShop(shop), [shop]);
+  const dirty = isDesignFormDirty({ theme, themeBase, appearance }, saved);
+
+  const applyForm = (f: DesignFormState) => {
+    setTheme(f.theme);
+    setThemeBase(f.themeBase);
+    setAppearance(f.appearance);
+  };
+  // The four variants are independent of each other and of the theme: a choice changes only its own key.
+  const chooseVariant = <K extends keyof DesignAppearance>(key: K, value: DesignAppearance[K]) => setAppearance((a) => ({ ...a, [key]: value }));
+
+  const chooseMode = (mode: ThemeMode) => {
+    setTheme(switchMode(theme, mode));
+    setThemeBase(null);
+  };
+  const choosePreset = (preset: ThemePreset) => {
+    setTheme(applyPreset(theme, preset));
+    setThemeBase(null);
+  };
+  const revertTheme = () => {
+    setTheme(applyPreset(theme, base));
+    setThemeBase(null);
+  };
+  // A hand-made colour makes the theme «Своя»; the base it started from is remembered here (it would be lost with the colours).
+  const editColor = (key: ThemeColorKey, value: string) => {
+    setThemeBase(base.id);
+    setTheme({ ...theme, [key]: value });
+  };
+  const chooseRadius = (radius: number) => {
+    if (radius > 0) setLastRadius(radius);
+    setTheme({ ...theme, radius });
+  };
+  const chooseStyle = (style: 'sharp' | 'rounded') => {
+    if (style === 'sharp') {
+      if (theme.radius > 0) setLastRadius(theme.radius);
+      setTheme(toSharp(theme));
+    } else {
+      const next = toRounded(theme, lastRadius);
+      setLastRadius(next.radius);
+      setTheme(next);
+    }
   };
 
-  const save = useMutation({
-    mutationFn: async () => {
-      const t = themeSchema.safeParse(theme);
-      if (!t.success) throw new Error('Проверьте цвета темы (#RRGGBB)');
-      if (!name.trim()) throw new Error('Название обязательно');
-      const url = channelUrl.trim() ? normalizeTelegramChannelUrl(channelUrl) : '';
-      if (url === null) throw new Error('Ссылка на канал: укажите https://t.me/<канал> или https://t.me/+<приглашение>');
-      const label = channelLabel.trim().slice(0, TELEGRAM_CHANNEL_LABEL_MAX);
-      const nextInfo = {
-        ...info,
-        telegramChannelUrl: url,
-        // Default text is stored as '' so a future change of the platform default reaches untouched shops.
-        telegramChannelLabel: label === DEFAULT_TELEGRAM_CHANNEL_LABEL ? '' : label,
-      };
-      const pickupInstructions = fulfillment.pickup_instructions.trim();
-      if (pickupInstructions.length > 1000) throw new Error('Инструкция по самовывозу: не длиннее 1000 символов');
-      return updateShopSettings(shop.id, {
-        name: name.trim(),
-        description,
-        theme_config: t.data,
-        info: nextInfo,
-        settings,
-        ...fulfillment,
-        pickup_instructions: pickupInstructions,
-      });
-    },
-    onSuccess: async (saved) => {
-      // Show the canonical link (e.g. "@channel" → "https://t.me/channel") that was actually stored.
-      const stored = shopInformationSchema.safeParse(saved.info);
-      if (stored.success) setInfo(stored.data);
-      toast.success('Сохранено. Витрина обновится без новой сборки.');
-      await refresh();
-    },
-    onError: (e) => toast.error((e as Error).message),
-  });
+  // Validation and its message are `buildDesignPatch`'s; the save bar shows the message of a rejected save.
+  const saveSettings = async () => {
+    let patch: ReturnType<typeof buildDesignPatch>;
+    try {
+      patch = buildDesignPatch({ theme, themeBase, appearance }, shop);
+    } catch (e) {
+      // The invalid field may sit in the closed block: open it now, so the bar finds the field and leads the focus to it.
+      if (THEME_COLOR_KEYS.some((k) => !isValidHexColor(theme[k]))) flushSync(() => setColorsOpen(true));
+      throw e;
+    }
+    const stored = await updateShopSettings(shop.id, patch);
+    // Show what was actually stored, so the page is clean again.
+    applyForm(designFormFromShop(stored));
+    await refreshShopQueries(qc, shop.slug);
+  };
 
-  const imageHandlers = (field: 'logo_path' | 'cover_path', entity: 'logo' | 'cover') => ({
-    onUpload: async (file: File) => {
-      const old = shop[field];
-      const path = await uploadShopImage(shop.id, entity, shop.id, file);
-      await updateShopSettings(shop.id, { [field]: path });
-      await removeImageIfUnused(shop.id, old);
-      await refresh();
-    },
-    onRemove: async () => {
-      const old = shop[field];
-      await updateShopSettings(shop.id, { [field]: null });
-      await removeImageIfUnused(shop.id, old);
-      await refresh();
-    },
+  useSaveBar({
+    dirty,
+    onSave: saveSettings,
+    onReset: () => applyForm(saved),
+    saveLabel: 'Сохранить',
+    hint: settingsSaveHint(shop.mode),
   });
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-      <div className="space-y-6">
-        <Card>
-          <CardHeader><CardTitle>Магазин</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="s-name">Название</Label>
-              <Input id="s-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} data-testid="settings-name" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="s-desc">Описание</Label>
-              <Textarea id="s-desc" value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label>Логотип</Label>
-              <ImagePicker path={shop.logo_path} kind="logo" label="Логотип" {...imageHandlers('logo_path', 'logo')} />
-            </div>
-            <div className="space-y-2">
-              <Label>Обложка</Label>
-              <ImagePicker path={shop.cover_path} kind="cover" label="Обложка" {...imageHandlers('cover_path', 'cover')} />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader><CardTitle>Палитра</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-2 text-sm">
-                <Switch checked={theme.mode === 'dark'} onCheckedChange={(v) => setTheme({ ...theme, mode: v ? 'dark' : 'light' })} /> Тёмная тема
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                Скругление
-                <input type="range" min={0} max={28} value={theme.radius} onChange={(e) => setTheme({ ...theme, radius: Number(e.target.value) })} aria-label="Скругление углов" />
-                <span className="tabular-nums">{theme.radius}px</span>
-              </label>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {THEME_COLOR_KEYS.map((k) => (
-                <div key={k} className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    aria-label={COLOR_LABELS[k]}
-                    value={theme[k]}
-                    onChange={(e) => setTheme({ ...theme, [k]: e.target.value })}
-                    className="size-9 shrink-0 cursor-pointer rounded border"
-                  />
-                  <Input aria-label={`${COLOR_LABELS[k]} (hex)`} value={theme[k]} onChange={(e) => setTheme({ ...theme, [k]: e.target.value })} className="w-28 font-mono" />
-                  <span className="text-sm">{COLOR_LABELS[k]}</span>
-                </div>
-              ))}
-            </div>
-            {issues.length > 0 && (
-              <Alert>
-                <AlertDescription>
-                  Низкий контраст: {issues.map((i) => `${COLOR_LABELS[i.pair[0]]} / ${COLOR_LABELS[i.pair[1]]} (${i.ratio.toFixed(1)}:1)`).join(', ')}. Рекомендуется ≥ 4.5:1.
-                </AlertDescription>
-              </Alert>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader><CardTitle>Информация и блоки</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              {(Object.keys(INFO_LABELS) as Array<keyof typeof INFO_LABELS>).map((k) => (
-                <div key={k} className="space-y-1.5">
-                  <Label htmlFor={`i-${k}`}>{INFO_LABELS[k]}</Label>
-                  <Input id={`i-${k}`} value={info[k]} onChange={(e) => setInfo({ ...info, [k]: e.target.value })} />
-                </div>
-              ))}
-            </div>
-            <fieldset className="space-y-3 rounded-lg border p-3" data-testid="settings-channel">
-              <legend className="px-1 text-sm font-medium">Telegram-канал магазина</legend>
-              <p className="text-xs text-muted-foreground">
-                Кнопка под названием магазина на витрине. Без ссылки кнопка не показывается.
-              </p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="i-channel-label">Название кнопки</Label>
-                  <Input
-                    id="i-channel-label"
-                    value={channelLabel}
-                    maxLength={TELEGRAM_CHANNEL_LABEL_MAX}
-                    placeholder={DEFAULT_TELEGRAM_CHANNEL_LABEL}
-                    onChange={(e) => setChannelLabel(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="i-channel-url">Ссылка на канал</Label>
-                  <Input
-                    id="i-channel-url"
-                    type="url"
-                    inputMode="url"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="https://t.me/your_channel"
-                    maxLength={200}
-                    value={channelUrl}
-                    aria-invalid={channelUrlInvalid || undefined}
-                    aria-describedby="i-channel-url-hint"
-                    onChange={(e) => setInfo({ ...info, telegramChannelUrl: e.target.value })}
-                  />
-                  <p id="i-channel-url-hint" className={channelUrlInvalid ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
-                    {channelUrlInvalid
-                      ? 'Нужна ссылка Telegram: https://t.me/канал, @канал или приглашение https://t.me/+…'
-                      : 'Публичный канал https://t.me/канал или приватное приглашение https://t.me/+…'}
-                  </p>
-                </div>
-              </div>
-            </fieldset>
-            <div className="flex flex-wrap gap-4">
-              {(Object.keys(SETTINGS_LABELS) as Array<keyof typeof SETTINGS_LABELS>).map((k) => (
-                <label key={k} className="flex items-center gap-2 text-sm">
-                  <Switch checked={settings[k]} onCheckedChange={(v) => setSettings({ ...settings, [k]: v })} /> {SETTINGS_LABELS[k]}
-                </label>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card data-testid="settings-fulfillment">
-          <CardHeader><CardTitle>Способы получения</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              Что покупатель может выбрать при оформлении заказа. Сервер принимает только включённые способы.
-            </p>
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-2 text-sm">
-                <Switch
-                  checked={fulfillment.delivery_enabled}
-                  onCheckedChange={(v) => setFulfillment({ ...fulfillment, delivery_enabled: v })}
-                  data-testid="settings-delivery"
-                />
-                Доставка (покупатель указывает адрес)
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                <Switch
-                  checked={fulfillment.pickup_enabled}
-                  onCheckedChange={(v) => setFulfillment({ ...fulfillment, pickup_enabled: v })}
-                  data-testid="settings-pickup"
-                />
-                Самовывоз
-              </label>
-            </div>
-            {noFulfillment && (
-              <Alert variant="destructive" data-testid="settings-fulfillment-warning">
-                <AlertDescription>
-                  Оба способа выключены — покупатели не смогут оформить заказ. Включите доставку или самовывоз.
-                </AlertDescription>
-              </Alert>
-            )}
-            <div className="space-y-1.5">
-              <Label htmlFor="s-pickup">Инструкция по самовывозу</Label>
-              <Textarea
-                id="s-pickup"
-                value={fulfillment.pickup_instructions}
-                maxLength={1000}
-                rows={3}
-                placeholder="Например: ул. Ленина, 1, ежедневно 10:00–20:00. Назовите номер заказа."
-                onChange={(e) => setFulfillment({ ...fulfillment, pickup_instructions: e.target.value })}
-                data-testid="settings-pickup-instructions"
-              />
-              <p className="text-xs text-muted-foreground">Показывается покупателю, когда он выбирает самовывоз.</p>
-            </div>
-          </CardContent>
-        </Card>
-        <Button size="lg" disabled={save.isPending} onClick={() => save.mutate()} data-testid="settings-save">
-          {save.isPending ? 'Сохраняем…' : 'Сохранить и опубликовать изменения'}
-        </Button>
+    <>
+      <SegmentedControl className="mb-4 lg:hidden" aria-label="Режим экрана" value={tab} onValueChange={setTab} options={SCREEN_TABS} />
+      <div className="grid gap-6 lg:grid-cols-[1fr_minmax(0,20rem)] xl:grid-cols-[1fr_minmax(0,24rem)]">
+        {/* Below 1024 px one of the two shows; the hidden one stays in the tree (the form keeps what was typed). */}
+        <div className={cn('min-w-0 space-y-6', tab === 'preview' && 'hidden lg:block')}>
+          <ThemeSection theme={theme} base={base} custom={custom} onMode={chooseMode} onPreset={choosePreset} onRevert={revertTheme} />
+          <RadiusSection radius={theme.radius} onStyle={chooseStyle} onRadius={chooseRadius} />
+          <HeaderSection
+            header={appearance.header}
+            titleFont={appearance.titleFont}
+            onHeader={(v) => chooseVariant('header', v)}
+            onTitleFont={(v) => chooseVariant('titleFont', v)}
+          />
+          <CategoriesSection value={appearance.categories} onChange={(v) => chooseVariant('categories', v)} />
+          <CatalogSection value={appearance.catalog} onChange={(v) => chooseVariant('catalog', v)} />
+          <ColorsSection theme={theme} issues={issues} open={colorsOpen} onOpenChange={setColorsOpen} onColor={editColor} />
+        </div>
+        {/* Sticky below the save bar (not under it). The texts are the SAVED ones: they are edited on «Магазин и контакты». */}
+        <LivePreview
+          theme={theme}
+          appearance={appearance}
+          shop={shop}
+          className={cn('min-w-0 space-y-2 lg:sticky lg:top-[calc(var(--admin-savebar-h,3rem)+1rem)] lg:self-start', tab === 'settings' && 'hidden lg:block')}
+        />
       </div>
-      <aside className="space-y-2 lg:sticky lg:top-4 lg:self-start">
-        <p className="text-sm font-medium">Предпросмотр</p>
-        <ThemePreview theme={theme} name={name} />
-      </aside>
-    </div>
+    </>
   );
 }

@@ -17,6 +17,123 @@
 }
 
 /*
+ * Optional shop-name faces (settings.appearance.titleFont): Manrope 600, Playfair Display 700, Unbounded 600, Oswald 600.
+ * Self-hosted woff2 from @fontsource/<name> 5.3.0 (SIL OFL 1.1, texts in src/assets/fonts/OFL-*.txt), Cyrillic and Latin
+ * subsets as separate rules. The browser fetches a file only when the page renders a character of its unicode-range in that
+ * family, so a shop on the default Benzin loads none of them and a shop on one face loads only its own files.
+ * The family names are internal ("Title …") so they never collide with fonts installed on the device.
+ */
+@font-face {
+  font-family: 'Title Manrope';
+  src: url('../assets/fonts/manrope-cyrillic-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+@font-face {
+  font-family: 'Title Manrope';
+  src: url('../assets/fonts/manrope-latin-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Title Playfair';
+  src: url('../assets/fonts/playfair-display-cyrillic-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+@font-face {
+  font-family: 'Title Playfair';
+  src: url('../assets/fonts/playfair-display-latin-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Title Unbounded';
+  src: url('../assets/fonts/unbounded-cyrillic-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+@font-face {
+  font-family: 'Title Unbounded';
+  src: url('../assets/fonts/unbounded-latin-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Title Oswald';
+  src: url('../assets/fonts/oswald-cyrillic-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+@font-face {
+  font-family: 'Title Oswald';
+  src: url('../assets/fonts/oswald-latin-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/*
+ * The shop-name heading carries data-title-font="<id>" (ShopHeader). `benzin` is the default face (class font-brand, size
+ * clamp(1rem, 5.12vw, 1.6rem) tuned for Benzin's ~0.67 em per letter) and has no rule here. Every other face sets its family,
+ * weight and a --title-scale that multiplies the same viewport-bound clamp, so the name keeps the width of a Benzin one:
+ * wider faces (Unbounded) shrink, narrower ones (Oswald) grow. Unlayered on purpose: it must beat the font-size utility.
+ */
+[data-title-font='benzin'] {
+  --title-scale: 1;
+}
+
+[data-title-font='manrope'] {
+  --title-scale: 1.1;
+  font-family: 'Title Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+  font-weight: 600;
+}
+
+[data-title-font='playfair'] {
+  --title-scale: 1.15;
+  font-family: 'Title Playfair', Georgia, 'Times New Roman', serif;
+  font-weight: 700;
+}
+
+[data-title-font='unbounded'] {
+  --title-scale: 0.9;
+  font-family: 'Title Unbounded', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+  font-weight: 600;
+}
+
+[data-title-font='oswald'] {
+  --title-scale: 1.3;
+  font-family: 'Title Oswald', 'Arial Narrow', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+  font-weight: 600;
+}
+
+[data-title-font]:not([data-title-font='benzin']) {
+  font-size: calc(clamp(1rem, 5.12vw, 1.6rem) * var(--title-scale));
+}
+
+/*
  * Default tokens = platform "Dark Premium" palette.
  * Every storefront overrides these variables at runtime from shops.theme_config
  * (see src/features/theme/apply-theme.ts). No tenant colors are hardcoded in components.
@@ -52,6 +169,24 @@
 }
 
 /*
+ * Storefront corner radii, all derived from the shop's --radius (shops.theme_config.radius). With the default 14 px they give
+ * exactly the values the storefront had before the radius was a setting (card 18, panel 16, dock 22, nav item 16 px); at 0
+ * every corner is square, and the pill shape (search, chips, round buttons) turns into a rectangle.
+ * Declared on :root AND on .storefront-scene: a custom property holding var(--radius) is resolved where it is declared, so a
+ * scene with its own --radius (the ThemeScope root, a future preview) must compute them from ITS radius, not inherit the root's.
+ *   card  = the former "xl" step (radius + 4 px)   panel = the former "2xl" step (16 px)   pill = any large value (the browser
+ *   limits it to half the shorter side) or 0   dock / nav-item = the floating bottom bar and the items inside it.
+ */
+:root,
+.storefront-scene {
+  --sf-radius-card: calc(var(--radius) * 9 / 7);
+  --sf-radius-panel: calc(var(--radius) * 8 / 7);
+  --sf-radius-pill: calc(var(--radius) * 100);
+  --sf-radius-dock: min(calc(var(--radius) * 11 / 7), 26px);
+  --sf-radius-nav-item: min(calc(var(--radius) * 8 / 7), 18px);
+}
+
+/*
  * Admin always uses one neutral dark (graphite) theme, independent from tenants: it is not stored per shop,
  * so every existing and every new shop gets it. AdminRoutes also puts `.admin-theme.dark` on <body>, so
  * portalled dialogs / selects / toasts use the same tokens.
@@ -76,9 +211,63 @@
   --destructive-foreground: #ffffff;
   --success: #4ade80;
   --border: #2a2b31;
-  --input: #3a3b43;
+  /* Field outline: WCAG 1.4.11 asks for 3:1 against the surface (3.49:1 on --card, 3.74:1 on --background). */
+  --input: #6b6e78;
   --ring: #8b9cf7;
   --radius: 0.625rem;
+  /* "Needs attention" (amber) and a lighter red for small error text on dark surfaces. */
+  --warning: #fbbf24;
+  --warning-foreground: #1b1405;
+  --destructive-text: #f87171;
+  /* Telegram's own blues for its logo and the Premium Emoji sparkle in the admin (the storefront has its own --telegram-*). */
+  --brand-telegram: #2aabee;
+  --brand-telegram-soft: #6ab3f3;
+  /* Solid «connected» badge: white text on it is 4.67:1 (it was emerald-600, 3.65:1); the same hue (160°), a little darker. */
+  --success-strong: #008559;
+  --success-strong-foreground: #ffffff;
+  /* Tile surfaces: a faint top highlight, and a sheen only for the dominant tiles. */
+  --tile-highlight: rgb(255 255 255 / 0.04);
+  --tile-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.04), transparent 60%);
+  /* Shell sizes: the save bar, the hub shell and the scroll offsets all read the same numbers. */
+  --admin-header-h: 3.5rem;
+  --admin-savebar-h: 3rem;
+  --admin-sidebar-w: 15rem;
+  --admin-sidebar-w-collapsed: 4.5rem;
+  --admin-bottomnav-h: 4rem;
+}
+
+/*
+ * The red of a destructive Alert is `text-destructive` (--destructive, #ef4444: 3.4–4.0:1 on the admin surfaces, so the text of
+ * «Удалить магазин», «Отключить бота» and the like failed WCAG 1.4.3). In the admin it is read from --destructive-text (≥ 5.3:1
+ * on every surface); backgrounds, borders and the red button keep --destructive. The storefront also uses Alert, but it has no
+ * `.admin-theme` ancestor, so its colour is untouched. The second rule repeats the 90 % of the description (`text-destructive/90`).
+ */
+.admin-theme [data-slot='alert'].text-destructive {
+  color: var(--destructive-text);
+}
+.admin-theme [data-slot='alert'].text-destructive > [data-slot='alert-description'] {
+  color: color-mix(in oklab, var(--destructive-text) 90%, transparent);
+}
+
+/* The sticky save bar must not cover a focused or scrolled-to field (WCAG 2.4.11). The root scrolls, so the
+   offset lives on <html>; the fallback is the bar height. */
+html:has(body.admin-theme) {
+  scroll-padding-top: calc(var(--admin-savebar-h, 3rem) + 1rem);
+}
+
+/* Below 1024 px the bottom bar is fixed over the page: a field focused near the bottom stops above it, not under it. */
+@media (max-width: 1023.98px) {
+  html:has(body.admin-theme) {
+    scroll-padding-bottom: calc(var(--admin-bottomnav-h, 4rem) + env(safe-area-inset-bottom, 0px) + 0.5rem);
+  }
+}
+
+/* The storefront has the same trouble from below: its floating bottom nav is `position: fixed`, so a field focused near the bottom of
+   the page (the address of the checkout form) must stop above the panel, not under it (WCAG 2.4.11). The root scrolls, so the offset
+   lives on <html>; the value is the one of `pb-nav` (panel + its gap + the safe area + breathing space). The admin keeps its own rule
+   above: a page with `body.admin-theme` is left out here (the builder preview is drawn inside it and must not get the allowance twice). */
+html:has(.storefront-scene):not(:has(body.admin-theme)) {
+  scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--bottom-nav-gap) + var(--safe-bottom) + 1rem);
 }
 
 @theme inline {
@@ -107,6 +296,11 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-destructive-text: var(--destructive-text);
+  --color-success-strong: var(--success-strong);
+  --color-success-strong-foreground: var(--success-strong-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -317,15 +511,15 @@
   }
 
   /* Floating variant of .glass-bar (bottom nav): detached rounded panel with a layered drop shadow.
-     The radius follows the tenant's --radius (like the category tiles) but stays in a 20–26 px range. */
+     The radius follows the tenant's --radius (see --sf-radius-dock: 22 px at the default 14, at most 26 px, square at 0). */
   .glass-bar.glass-dock {
     border-color: var(--glass-edge-strong);
-    border-radius: clamp(20px, calc(var(--radius) + 8px), 26px);
+    border-radius: var(--sf-radius-dock);
     box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow-float);
     /* Inner geometry shared by the nav items and the selected pill: inset from the dock edge and a radius
-       concentric with the dock's own (dock radius − inset − 1 px border, kept in a 14–18 px range). */
+       concentric with the dock's own (see --sf-radius-nav-item: 16 px at the default 14, at most 18 px, square at 0). */
     --nav-inset: 5px;
-    --nav-item-radius: clamp(14px, calc(var(--radius) + 2px), 18px);
+    --nav-item-radius: var(--sf-radius-nav-item);
   }
 
   /* Bottom sheet variant of .glass-bar (quick flavor picker): same translucent fill and controlled blur as

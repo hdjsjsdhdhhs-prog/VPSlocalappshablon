@@ -30,7 +30,7 @@ export function SearchBox({
   return (
     <form
       role="search"
-      className="glass-panel glass-transition rounded-full hover:border-(--glass-edge-strong) focus-within:border-(--glass-accent-edge) focus-within:shadow-[inset_0_1px_0_var(--glass-highlight),0_0_0_3px_var(--glass-focus),var(--glass-shadow)]"
+      className="glass-panel glass-transition rounded-(--sf-radius-pill) hover:border-(--glass-edge-strong) focus-within:border-(--glass-accent-edge) focus-within:shadow-[inset_0_1px_0_var(--glass-highlight),0_0_0_3px_var(--glass-focus),var(--glass-shadow)]"
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit?.(draft.trim());
@@ -49,7 +49,7 @@ export function SearchBox({
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         // The glass surface and focus state live on the <form>; the field itself is transparent.
-        className="h-12 rounded-full border-0 bg-transparent pr-11 pl-11 text-base shadow-none placeholder:text-muted-foreground focus-visible:ring-0 md:text-[0.9375rem] dark:bg-transparent"
+        className="h-12 rounded-(--sf-radius-pill) border-0 bg-transparent pr-11 pl-11 text-base shadow-none placeholder:text-muted-foreground focus-visible:ring-0 md:text-[0.9375rem] dark:bg-transparent"
       />
       {draft && (
         <button
@@ -59,7 +59,7 @@ export function SearchBox({
             setDraft('');
             onChange?.('');
           }}
-          className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+          className="absolute top-1/2 right-2 flex size-8 -translate-y-1/2 items-center justify-center rounded-(--sf-radius-pill) text-muted-foreground hover:text-foreground"
         >
           <XIcon aria-hidden className="size-4" />
         </button>
