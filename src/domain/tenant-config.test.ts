@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { planSeed } from './seed-plan';
-import { findForbiddenKeys, seedKeys, tenantConfigSchema, type TenantConfig } from './tenant-config';
+import { findForbiddenKeys, parseShopSettings, seedKeys, shopSettingsSchema, tenantConfigSchema, type TenantConfig } from './tenant-config';
 import { slugify } from './slugify';
 
 const TENANTS = join(process.cwd(), 'tenants');
@@ -152,5 +152,54 @@ describe('slugify', () => {
     expect(slugify('Pod-системы')).toBe('pod-sistemy');
     expect(slugify('  Жидкости 30 мл ')).toBe('zhidkosti-30-ml');
     expect(slugify('!!!')).toBe('');
+  });
+});
+
+describe('parseShopSettings (tolerant reading of shops.settings)', () => {
+  const ALL_ON = { showFeatured: true, showInfo: true, showCategories: true };
+
+  it('a clean object reads as before: {} and the three flags', () => {
+    expect(parseShopSettings({})).toEqual(ALL_ON);
+    expect(parseShopSettings({ showCategories: false })).toEqual({ ...ALL_ON, showCategories: false });
+    expect(parseShopSettings(ALL_ON)).toEqual(ALL_ON);
+    expect(parseShopSettings({ showFeatured: false, showInfo: false, showCategories: false })).toEqual({
+      showFeatured: false,
+      showInfo: false,
+      showCategories: false,
+    });
+  });
+
+  it('gives what the strict schema gave for every clean object (storefront of existing shops does not change)', () => {
+    for (const clean of [{}, { showCategories: false }, { showInfo: true, showFeatured: true, showCategories: true }, { showInfo: false }]) {
+      expect(parseShopSettings(clean)).toEqual(shopSettingsSchema.parse(clean));
+    }
+  });
+
+  it('an extra key (`appearance`) no longer resets the flags', () => {
+    const stored = { showCategories: false, appearance: { header: 'banner' } };
+    expect(shopSettingsSchema.safeParse(stored).success).toBe(false);
+    expect(parseShopSettings(stored)).toEqual({ ...ALL_ON, showCategories: false });
+    expect(parseShopSettings({ showInfo: false, foreign: 1, appearance: 'x' })).toEqual({ ...ALL_ON, showInfo: false });
+  });
+
+  it('a flag of the wrong type falls back for that flag only', () => {
+    expect(parseShopSettings({ showInfo: 'no' })).toEqual(ALL_ON);
+    expect(parseShopSettings({ showInfo: 'no', showCategories: false, showFeatured: 0 })).toEqual({ ...ALL_ON, showCategories: false });
+    expect(parseShopSettings({ showInfo: null, showCategories: false })).toEqual({ ...ALL_ON, showCategories: false });
+  });
+
+  it('not an object gives the defaults', () => {
+    for (const value of [null, undefined, 'x', 7, true, [], [{ showInfo: false }]]) expect(parseShopSettings(value)).toEqual(ALL_ON);
+  });
+
+  it('a result is a new object each time', () => {
+    const a = parseShopSettings({});
+    a.showInfo = false;
+    expect(parseShopSettings({}).showInfo).toBe(true);
+  });
+
+  it('the strict schema itself is unchanged (the seeder still rejects unknown keys)', () => {
+    expect(shopSettingsSchema.safeParse({ appearance: {} }).success).toBe(false);
+    expect(Object.keys(shopSettingsSchema.shape)).toEqual(['showFeatured', 'showInfo', 'showCategories']);
   });
 });
