@@ -43,7 +43,12 @@
     "telegram:mock": "tsx scripts/telegram-mock.ts",
     "dev:demo-accounts": "tsx scripts/dev-demo-accounts.ts",
     "bridge:status": "tsx scripts/agent-bridge.ts status",
-    "bridge:wait": "tsx scripts/agent-bridge.ts wait"
+    "bridge:wait": "tsx scripts/agent-bridge.ts wait",
+    "mbridge:status": "tsx scripts/multi-bridge.ts status",
+    "mbridge:wait": "tsx scripts/multi-bridge.ts wait",
+    "mbridge:board": "tsx scripts/multi-bridge.ts board",
+    "mbridge:audit": "tsx scripts/multi-bridge.ts audit",
+    "mbridge:baseline": "tsx scripts/multi-bridge.ts baseline"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",
