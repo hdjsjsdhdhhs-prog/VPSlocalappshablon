@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { codeLines, cpuBudget, extractBashFunction, extractCaseBranch, memoryBudgetBytes, mergeServices, nestedOf, parseBytes, parseProfiles, parseSeconds, parseServices, runnableServices, serviceOf } from './ci-compose';
 import { REPO_ROOT } from './edge-functions';
@@ -274,6 +274,39 @@ function findBash(): string | null {
 const BASH = findBash();
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+describe('ci-sync-src.sh archive step', () => {
+  // The real pipeline of the script (`git ls-files … | grep … | while … | tar …`), run in a temp git repository.
+  // From the pipeline up to the "list is empty" guard that follows the archive (`die` is the script's own helper).
+  const fragment = SYNC.slice(SYNC.indexOf('git ls-files -co'), SYNC.indexOf('die "the list of files to send is empty"') + 'die "the list of files to send is empty"'.length);
+  function archiveOf(files: string[], remove: string[]) {
+    const dir = mkdtempSync(join(tmpdir(), 'ci-sync-test-'));
+    dirs.push(dir);
+    for (const f of files) {
+      mkdirSync(join(dir, f, '..'), { recursive: true });
+      writeFileSync(join(dir, f), `${f}\n`);
+    }
+    const run = (cmd: string) => spawnSync(BASH!, ['-c', cmd], { cwd: dir, encoding: 'utf8' });
+    run('git init -q . && git add -A');
+    for (const f of remove) rmSync(join(dir, f)); // deleted in the working tree, deletion NOT staged: `git ls-files -c` still lists it
+    const out = mkdtempSync(join(tmpdir(), 'ci-sync-out-')); // outside the repository: the archive must not list itself
+    dirs.push(out);
+    const r = run(`set -euo pipefail; die() { echo "STOPPED: $*" >&2; exit 1; }; T="../${basename(out)}"; ${fragment}; tar -tzf "$T/src.tgz"`);
+    return { status: r.status, files: r.stdout.split('\n').filter(Boolean).sort(), stderr: r.stderr };
+  }
+
+  it.skipIf(!BASH)('an unstaged deletion is skipped (and named), the rest is archived, the exit status is 0', () => {
+    const r = archiveOf(['a.txt', 'dir/b.txt', 'gone.txt', 'prompt1.md'], ['gone.txt']);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.files).toEqual(['a.txt', 'dir/b.txt']); // prompt* stays out, as before
+    expect(r.stderr).toContain('skipped (deleted, not staged): gone.txt');
+  });
+
+  it.skipIf(!BASH)('nothing left to archive still fails (no silent empty success)', () => {
+    const r = archiveOf(['only.txt'], ['only.txt']);
+    expect(r.status).not.toBe(0);
+  });
+});
 
 // The script up to its `case` dispatcher (so nothing runs), re-rooted into the current directory, with guard() relaxed because the
 // literal /opt path cannot exist in a test.

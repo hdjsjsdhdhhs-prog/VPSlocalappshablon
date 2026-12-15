@@ -15,8 +15,15 @@ O=(-o IdentitiesOnly=yes -o PreferredAuthentications=publickey -o PasswordAuthen
 [ -z "${VPS_KNOWN_HOSTS:-}" ] || O+=(-o "UserKnownHostsFile=$VPS_KNOWN_HOSTS")
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # Every stage of every pipeline below must succeed (pipefail): a failed tar/scp/ssh/pnpm stops the script before the success line.
-git ls-files -co --exclude-standard -z | grep -zv -e '^prompt' -e '^agent-bridge/' -e '^ssh-key' -e '^\.claude/rules/.*\.local\.md$' | tar --null -T - -czf "$T/src.tgz"
+#   `git ls-files -c` also lists a file that was deleted in the working tree but whose deletion is not staged yet; tar would stop on it
+#   ("Cannot stat"). Such paths are skipped (and named on stderr). An EMPTY list still fails (checked right after the archive is built).
+git ls-files -co --exclude-standard -z | grep -zv -e '^prompt' -e '^agent-bridge/' -e '^ssh-key' -e '^\.claude/rules/.*\.local\.md$' \
+  | while IFS= read -r -d '' f; do
+      if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; else echo "skipped (deleted, not staged): $f" >&2; fi
+    done \
+  | tar --null -T - -czf "$T/src.tgz"
 tar -tzf "$T/src.tgz" >/dev/null || die "the local source archive is corrupt"
+[ "$(tar -tzf "$T/src.tgz" | wc -l)" -gt 0 ] || die "the list of files to send is empty"
 sum=$(sha256sum "$T/src.tgz" | cut -d' ' -f1)
 echo "sending $(tar -tzf "$T/src.tgz" | wc -l) files, sha256 $sum"
 scp "${O[@]}" "$T/src.tgz" "root@$VPS_HOST:/opt/vpslocalappshablon/incoming/src.tgz"
