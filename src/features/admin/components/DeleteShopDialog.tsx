@@ -5,6 +5,7 @@ import { PageSpinner } from '@/components/state-views';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DIALOG_SCROLL } from './platform-shop-classes';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { queryKeys } from '@/domain/query-keys';
@@ -99,7 +100,7 @@ export function DeleteShopDialog({ shop, open, onOpenChange }: { shop: PlatformS
 
   return (
     <Dialog open={open} onOpenChange={(v) => !pending && onOpenChange(v)}>
-      <DialogContent data-testid="shop-delete-dialog">
+      <DialogContent data-testid="shop-delete-dialog" className={DIALOG_SCROLL}>
         <DialogHeader>
           <DialogTitle>Удалить магазин «{shop.name}»?</DialogTitle>
           <DialogDescription>
@@ -176,7 +177,7 @@ export function DeleteShopDialog({ shop, open, onOpenChange }: { shop: PlatformS
                   <Label htmlFor="shop-delete-confirm">
                     1. Введите slug магазина: <span className="font-mono">{shop.slug}</span>
                   </Label>
-                  <Input id="shop-delete-confirm" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} data-testid="shop-delete-input" />
+                  <Input id="shop-delete-confirm" className="max-lg:h-11" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} data-testid="shop-delete-input" />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="shop-delete-code" className="flex items-center gap-1.5">
@@ -188,7 +189,7 @@ export function DeleteShopDialog({ shop, open, onOpenChange }: { shop: PlatformS
                     autoComplete="one-time-code"
                     maxLength={6}
                     placeholder="000000"
-                    className="max-w-40 font-mono tracking-widest"
+                    className="max-w-40 font-mono tracking-widest max-lg:h-11"
                     value={code}
                     onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
                     aria-describedby="shop-delete-code-hint"
@@ -211,17 +212,18 @@ export function DeleteShopDialog({ shop, open, onOpenChange }: { shop: PlatformS
         )}
 
         <DialogFooter>
-          <Button variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" className="max-lg:h-11" disabled={pending} onClick={() => onOpenChange(false)}>
             {completed ? 'Готово' : 'Отмена'}
           </Button>
           {!completed &&
             (inProgress ? (
-              <Button variant="destructive" disabled={pending} onClick={() => resume.mutate()} data-testid="shop-delete-resume">
+              <Button variant="destructive" className="max-lg:h-11" disabled={pending} onClick={() => resume.mutate()} data-testid="shop-delete-resume">
                 {pending ? 'Удаляем…' : 'Продолжить удаление'}
               </Button>
             ) : (
               <Button
                 variant="destructive"
+                className="max-lg:h-11"
                 disabled={pending || !p || p.status !== 'ready' || !confirmed || factors.isPending}
                 onClick={() => remove.mutate()}
                 data-testid="shop-delete-confirm"

@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { parseAppearance } from '@/domain/appearance';
 import { queryKeys } from '@/domain/query-keys';
 import { CATEGORY_SLUG_RE as SLUG, slugify } from '@/domain/slugify';
 import { useAdminShop } from '../admin-context';
@@ -74,7 +75,7 @@ function DeleteCategoryDialog({
       error={err?.text ?? null}
       alternative={
         needsMove && !cat.archived_at ? (
-          <Button variant="outline" onClick={onArchive} data-testid="category-delete-archive">
+          <Button variant="outline" className="max-lg:h-11" onClick={onArchive} data-testid="category-delete-archive">
             В архив
           </Button>
         ) : null
@@ -93,7 +94,7 @@ function DeleteCategoryDialog({
             <>
               <Label htmlFor={`move-${cat.id}`}>Перенести товары в</Label>
               <Select value={moveTo} onValueChange={setMoveTo}>
-                <SelectTrigger id={`move-${cat.id}`} className="w-full" data-testid="category-delete-target">
+                <SelectTrigger id={`move-${cat.id}`} className="w-full max-lg:data-[size=default]:h-11" data-testid="category-delete-target">
                   <SelectValue placeholder="Выберите категорию" />
                 </SelectTrigger>
                 <SelectContent>
@@ -150,64 +151,94 @@ function CategoryRow({
     onError: (e) => toast.error(/unique|duplicate/i.test((e as Error).message) ? 'Такой slug уже есть' : (e as Error).message),
   });
   const archived = !!cat.archived_at;
+  // The chips view of the storefront shows no category photos: the field stays (nothing is erased), a note says it is idle.
+  const photoUnused = parseAppearance(shop.settings).categories === 'chips';
+  const unusedId = `category-photo-unused-${cat.id}`;
+  // Below 1024 every control is ≥ 44 px high; on a phone the picker, the fields and the actions each take their own line.
+  const picker = (
+    <ImagePicker
+      className="max-sm:w-full max-lg:[&_button]:h-11"
+      path={cat.image_path}
+      kind="category"
+      label={`Изображение ${cat.name}`}
+      describedBy={photoUnused ? unusedId : undefined}
+      onUpload={async (file) => {
+        const path = await uploadShopImage(shop.id, 'category', cat.id, file);
+        const old = cat.image_path;
+        await updateCategory(cat.id, { image_path: path });
+        await removeImageIfUnused(shop.id, old);
+        refresh();
+      }}
+      onRemove={async () => {
+        const old = cat.image_path;
+        await updateCategory(cat.id, { image_path: null });
+        await removeImageIfUnused(shop.id, old);
+        refresh();
+      }}
+    />
+  );
   return (
     <li className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3" data-testid="category-row">
-      <ImagePicker
-        path={cat.image_path}
-        kind="category"
-        label={`Изображение ${cat.name}`}
-        onUpload={async (file) => {
-          const path = await uploadShopImage(shop.id, 'category', cat.id, file);
-          const old = cat.image_path;
-          await updateCategory(cat.id, { image_path: path });
-          await removeImageIfUnused(shop.id, old);
-          refresh();
-        }}
-        onRemove={async () => {
-          const old = cat.image_path;
-          await updateCategory(cat.id, { image_path: null });
-          await removeImageIfUnused(shop.id, old);
-          refresh();
-        }}
-      />
-      <div className="grid min-w-60 flex-1 gap-2 sm:grid-cols-2">
-        <Input aria-label="Название" value={name} onChange={(e) => setName(e.target.value)} />
-        <Input aria-label="Slug" value={slug} onChange={(e) => setSlug(e.target.value)} />
+      {photoUnused ? (
+        <div className="flex flex-col gap-1.5 max-sm:w-full">
+          {picker}
+          <p id={unusedId} className="text-xs text-muted-foreground" data-testid="category-photo-unused">
+            В выбранном стиле не используется
+          </p>
+        </div>
+      ) : (
+        picker
+      )}
+      <div className="grid w-full min-w-0 gap-2 sm:w-auto sm:min-w-60 sm:flex-1 sm:grid-cols-2">
+        <Input className="max-lg:h-11" aria-label="Название" value={name} onChange={(e) => setName(e.target.value)} />
+        <Input className="max-lg:h-11" aria-label="Slug" value={slug} onChange={(e) => setSlug(e.target.value)} />
       </div>
-      <div className="flex items-center gap-2">
-        {archived && <Badge variant="outline">архив</Badge>}
-        <label className="flex items-center gap-2 text-sm">
-          <Switch checked={cat.is_active} disabled={archived} onCheckedChange={(v) => save.mutate({ is_active: v })} /> Видна
-        </label>
-        <Button
-          size="sm"
-          disabled={save.isPending || (name === cat.name && slug === cat.slug)}
-          onClick={() => {
-            if (!name.trim()) return toast.error('Название обязательно');
-            if (!SLUG.test(slug)) return toast.error('Slug: латиница, цифры, дефис');
-            save.mutate({ name: name.trim(), slug });
-          }}
-        >
-          Сохранить
-        </Button>
-        <Button size="icon" variant="ghost" aria-label="Выше" disabled={index === 0} onClick={() => onMove(-1)}>
-          <ArrowUpIcon aria-hidden />
-        </Button>
-        <Button size="icon" variant="ghost" aria-label="Ниже" disabled={index === total - 1} onClick={() => onMove(1)}>
-          <ArrowDownIcon aria-hidden />
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => save.mutate({ archived_at: archived ? null : new Date().toISOString(), is_active: archived })}>
-          {archived ? 'Вернуть' : 'В архив'}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="text-destructive hover:text-destructive"
-          onClick={() => setDeleteOpen(true)}
-          data-testid="category-delete"
-        >
-          <TrashIcon aria-hidden /> Удалить
-        </Button>
+      {/* On a phone: line one — visibility and «Сохранить», line two — move, archive, delete. From 640 px both groups
+          dissolve (`sm:contents`) into one row of actions, as before. The DOM order, so the Tab order, is the same. */}
+      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        <div className="flex items-center gap-2 max-sm:w-full sm:contents">
+          {archived && <Badge variant="outline">архив</Badge>}
+          <label className="flex items-center gap-2 text-sm max-lg:min-h-11">
+            <Switch checked={cat.is_active} disabled={archived} onCheckedChange={(v) => save.mutate({ is_active: v })} /> Видна
+          </label>
+          <Button
+            size="sm"
+            className="max-lg:h-11 max-sm:ml-auto"
+            disabled={save.isPending || (name === cat.name && slug === cat.slug)}
+            onClick={() => {
+              if (!name.trim()) return toast.error('Название обязательно');
+              if (!SLUG.test(slug)) return toast.error('Slug: латиница, цифры, дефис');
+              save.mutate({ name: name.trim(), slug });
+            }}
+          >
+            Сохранить
+          </Button>
+        </div>
+        <div className="flex items-center gap-2 max-sm:w-full sm:contents">
+          <Button size="icon" variant="ghost" className="max-lg:size-11" aria-label={`Поднять «${cat.name}»`} disabled={index === 0} onClick={() => onMove(-1)}>
+            <ArrowUpIcon aria-hidden />
+          </Button>
+          <Button size="icon" variant="ghost" className="max-lg:size-11" aria-label={`Опустить «${cat.name}»`} disabled={index === total - 1} onClick={() => onMove(1)}>
+            <ArrowDownIcon aria-hidden />
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="max-lg:h-11"
+            onClick={() => save.mutate({ archived_at: archived ? null : new Date().toISOString(), is_active: archived })}
+          >
+            {archived ? 'Вернуть' : 'В архив'}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-destructive hover:text-destructive max-lg:h-11"
+            onClick={() => setDeleteOpen(true)}
+            data-testid="category-delete"
+          >
+            <TrashIcon aria-hidden /> Удалить
+          </Button>
+        </div>
       </div>
       {/* Mounted only while open: every opening starts with a clean form and no stale server error. */}
       {deleteOpen && (
@@ -288,9 +319,9 @@ export function CategoriesPage() {
       >
         <div className="min-w-60 flex-1 space-y-1.5">
           <Label htmlFor="new-cat">Новая категория</Label>
-          <Input id="new-cat" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+          <Input id="new-cat" className="max-lg:h-11" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
         </div>
-        <Button type="submit" disabled={!name.trim() || create.isPending}>
+        <Button type="submit" className="max-lg:h-11" disabled={!name.trim() || create.isPending}>
           <PlusIcon aria-hidden /> Создать
         </Button>
       </form>

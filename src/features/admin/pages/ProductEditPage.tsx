@@ -1,202 +1,46 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import { ArchiveIcon, ArrowCounterClockwiseIcon, TrashIcon } from '@phosphor-icons/react';
+import { ArchiveIcon, ArrowCounterClockwiseIcon, TrashIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { toast } from 'sonner';
-import { z } from 'zod';
 import { EmptyState, ErrorState, PageSpinner } from '@/components/state-views';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
-import { formatMoney, minorToInput, parseMoneyInput } from '@/domain/money';
-import { isValidDiscount } from '@/domain/pricing';
 import { queryKeys } from '@/domain/query-keys';
 import { useAdminShop } from '../admin-context';
-import { createProduct, deleteProduct, fetchAdminCategories, fetchAdminProduct, saveProductWithPrice, updateProduct, type AdminProduct } from '../api';
+import { deleteProduct, fetchAdminProduct, updateProduct } from '../api';
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog';
+import { EditProductForm } from '../components/EditProductForm';
+import { NewProductForm } from '../components/NewProductForm';
 import { ProductImagesEditor } from '../components/ProductImagesEditor';
-import { explainDeleteError } from '../delete-messages';
 import { VariantsEditor } from '../components/VariantsEditor';
+import { explainDeleteError } from '../delete-messages';
+import { refreshShopQueries } from '../form-utils';
+import { useSaveBarView } from '../save-bar/save-bar-context';
 
-const schema = z
-  .object({
-    name: z.string().trim().min(1, 'Укажите название').max(120),
-    description: z.string().max(4000),
-    categoryId: z.string().min(1, 'Выберите категорию'),
-    price: z.string().refine((v) => parseMoneyInput(v) !== null, 'Цена в формате 1290 или 1290,50'),
-    // Optional: empty = no discount. Otherwise a positive price below the regular one (the database checks the same).
-    discountPrice: z.string().trim(),
-    isPublished: z.boolean(),
-    sortOrder: z.coerce.number().int().min(-100000).max(100000),
-  })
-  .superRefine((v, ctx) => {
-    if (v.discountPrice === '') return;
-    const discount = parseMoneyInput(v.discountPrice);
-    const price = parseMoneyInput(v.price);
-    if (discount === null) ctx.addIssue({ code: 'custom', path: ['discountPrice'], message: 'Цена в формате 990 или 990,50' });
-    else if (discount <= 0) ctx.addIssue({ code: 'custom', path: ['discountPrice'], message: 'Цена со скидкой должна быть больше нуля' });
-    else if (price !== null && !isValidDiscount(price, discount)) {
-      ctx.addIssue({ code: 'custom', path: ['discountPrice'], message: 'Цена со скидкой должна быть ниже обычной цены' });
-    }
-  });
-type FormValues = z.input<typeof schema>;
-
-function ProductForm({ product, onSaved }: { product: AdminProduct | null; onSaved: (id: string) => void }) {
-  const shop = useAdminShop();
-  const qc = useQueryClient();
-  const categories = useQuery({ queryKey: queryKeys.adminCategories(shop.id), queryFn: () => fetchAdminCategories(shop.id) });
-  const form = useForm<FormValues, unknown, z.output<typeof schema>>({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      name: product?.name ?? '',
-      description: product?.description ?? '',
-      categoryId: product?.category_id ?? '',
-      price: product ? minorToInput(product.base_price_minor) : '',
-      discountPrice: product?.discount_price_minor != null ? minorToInput(product.discount_price_minor) : '',
-      isPublished: product?.is_published ?? false,
-      sortOrder: product?.sort_order ?? 0,
-    },
-  });
-  const { errors, isSubmitting, isDirty } = form.formState;
-  // Live preview of how the storefront shows the two prices (only for a valid pair).
-  const [priceInput, discountInput] = form.watch(['price', 'discountPrice']);
-  const previewPrice = parseMoneyInput(priceInput ?? '');
-  const previewDiscount = discountInput?.trim() ? parseMoneyInput(discountInput) : null;
-
-  const submit = form.handleSubmit(async (v) => {
-    const input = {
-      name: v.name,
-      description: v.description,
-      category_id: v.categoryId,
-      base_price_minor: parseMoneyInput(v.price)!,
-      discount_price_minor: v.discountPrice === '' ? null : parseMoneyInput(v.discountPrice),
-      is_published: v.isPublished,
-      sort_order: v.sortOrder,
-    };
-    try {
-      // One price per product: saving it also clears any per-variant price, so every variant sells at it.
-      // A new product starts with a single default variant without its own price.
-      const saved = product ? await saveProductWithPrice(product.id, input) : await createProduct(shop.id, input);
-      await qc.invalidateQueries({ queryKey: ['admin', 'shop', shop.id] });
-      await qc.invalidateQueries({ queryKey: ['shop', shop.id] });
-      toast.success('Товар сохранён');
-      form.reset(v);
-      onSaved(saved.id);
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  });
-
-  const activeCats = (categories.data ?? []).filter((c) => !c.archived_at);
-  return (
-    <form noValidate onSubmit={submit} className="grid gap-4 md:grid-cols-2" aria-label="Карточка товара">
-      <div className="space-y-1.5 md:col-span-2">
-        <Label htmlFor="pf-name">Название</Label>
-        <Input id="pf-name" aria-invalid={!!errors.name} {...form.register('name')} />
-        {errors.name && <p className="text-sm text-destructive">{errors.name.message}</p>}
-      </div>
-      <div className="space-y-1.5 md:col-span-2">
-        <Label htmlFor="pf-desc">Описание</Label>
-        <Textarea id="pf-desc" rows={4} {...form.register('description')} />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pf-cat">Категория</Label>
-        <Controller
-          control={form.control}
-          name="categoryId"
-          render={({ field }) => (
-            <Select value={field.value} onValueChange={field.onChange}>
-              <SelectTrigger id="pf-cat" className="w-full" aria-invalid={!!errors.categoryId}>
-                <SelectValue placeholder="Выберите" />
-              </SelectTrigger>
-              <SelectContent>
-                {activeCats.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                    {!c.is_active && ' (скрыта)'}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        />
-        {errors.categoryId && <p className="text-sm text-destructive">{errors.categoryId.message}</p>}
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pf-price">Цена, {shop.currency}</Label>
-        <Input id="pf-price" inputMode="decimal" aria-invalid={!!errors.price} {...form.register('price')} data-testid="product-price-input" />
-        {errors.price ? (
-          <p className="text-sm text-destructive">{errors.price.message}</p>
-        ) : (
-          <p className="text-xs text-muted-foreground">Одна цена для всех вкусов и цветов товара.</p>
-        )}
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pf-discount">
-          Цена со скидкой, {shop.currency} <span className="font-normal text-muted-foreground">— необязательно</span>
-        </Label>
-        <Input
-          id="pf-discount"
-          inputMode="decimal"
-          placeholder="Без скидки"
-          aria-invalid={!!errors.discountPrice}
-          aria-describedby="pf-discount-hint"
-          {...form.register('discountPrice')}
-          data-testid="product-discount-input"
-        />
-        {errors.discountPrice ? (
-          <p className="text-sm text-destructive" data-testid="product-discount-error">
-            {errors.discountPrice.message}
-          </p>
-        ) : previewPrice !== null && isValidDiscount(previewPrice, previewDiscount) ? (
-          <p id="pf-discount-hint" className="text-xs text-muted-foreground" data-testid="product-discount-preview">
-            На витрине: <span className="font-semibold text-emerald-400">{formatMoney(previewDiscount, shop.currency)}</span>{' '}
-            <s>{formatMoney(previewPrice, shop.currency)}</s>
-          </p>
-        ) : (
-          <p id="pf-discount-hint" className="text-xs text-muted-foreground">
-            Покупатель увидит её вместо обычной цены, а обычная будет зачёркнута. Оставьте поле пустым, если скидки нет.
-          </p>
-        )}
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="pf-sort">Порядок</Label>
-        <Input id="pf-sort" inputMode="numeric" {...form.register('sortOrder')} />
-      </div>
-      <div className="flex items-center gap-6 pt-6">
-        <Controller
-          control={form.control}
-          name="isPublished"
-          render={({ field }) => (
-            <label className="flex items-center gap-2 text-sm">
-              <Switch checked={field.value} onCheckedChange={field.onChange} /> Опубликован
-            </label>
-          )}
-        />
-      </div>
-      <div className="md:col-span-2">
-        <Button type="submit" disabled={isSubmitting || (!!product && !isDirty)} data-testid="product-save">
-          {isSubmitting ? 'Сохраняем…' : product ? 'Сохранить' : 'Создать товар'}
-        </Button>
-      </div>
-    </form>
-  );
+/** What the pages put into the `state` of a navigation: the list's address (to come back to it) and the report of a half-created product. */
+function readNavState(state: unknown): { listSearch: string; incomplete: string | null } {
+  const s = state && typeof state === 'object' ? (state as Record<string, unknown>) : {};
+  const search = typeof s.listSearch === 'string' && /^\?[^#]*$/.test(s.listSearch) ? s.listSearch : '';
+  return { listSearch: search, incomplete: typeof s.createdIncomplete === 'string' && s.createdIncomplete ? s.createdIncomplete : null };
 }
 
+/** `products/new` creates a product on one page; `products/<id>` is the card of an existing one. */
 export function ProductEditPage() {
-  const shop = useAdminShop();
   const { productId = '' } = useParams();
+  return productId === 'new' ? <NewProductForm /> : <ExistingProduct productId={productId} />;
+}
+
+function ExistingProduct({ productId }: { productId: string }) {
+  const shop = useAdminShop();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const isNew = productId === 'new';
+  const barView = useSaveBarView();
+  const { listSearch, incomplete } = readNavState(useLocation().state);
+  const listPath = `/admin/shops/${shop.slug}/products${listSearch}`;
   const key = queryKeys.adminProduct(shop.id, productId);
-  const product = useQuery({ queryKey: key, queryFn: () => fetchAdminProduct(shop.id, productId), enabled: !isNew });
+  const product = useQuery({ queryKey: key, queryFn: () => fetchAdminProduct(shop.id, productId) });
 
   const archive = useMutation({
     mutationFn: (archived: boolean) => updateProduct(productId, { archived_at: archived ? new Date().toISOString() : null }),
@@ -209,18 +53,42 @@ export function ProductEditPage() {
   });
 
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // After a delete the page goes back to the list. Edits of the deleted card must not stop it with the question «Сохранить
+  // изменения?»: then the form says it is leaving and the page goes once the bar has seen it clean.
+  const [leaveTo, setLeaveTo] = useState<string | null>(null);
+  const barDirty = useRef(false);
+  useEffect(() => {
+    barDirty.current = barView?.meta.dirty ?? false;
+  });
+  const leaving = useRef(false);
+  const finishDelete = async (to: string) => {
+    // The card is gone: drop its cache instead of refetching a row that no longer exists.
+    qc.removeQueries({ queryKey: key });
+    await qc.invalidateQueries({ queryKey: queryKeys.adminProducts(shop.id) });
+    void qc.invalidateQueries({ queryKey: ['admin', 'shop', shop.id] });
+    void qc.invalidateQueries({ queryKey: ['shop', shop.id] });
+    void navigate(to, { replace: true });
+  };
+  // One task of waiting: the guard of the bar takes the clean state in an effect that runs after this one in the same commit.
+  useEffect(() => {
+    if (leaveTo === null || !barView || barView.meta.dirty || leaving.current) return;
+    const timer = setTimeout(() => {
+      if (leaving.current) return;
+      leaving.current = true;
+      void finishDelete(leaveTo);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- finishDelete only reads stable values of this render
+  }, [leaveTo, barView]);
+
   const remove = useMutation({
     mutationFn: () => deleteProduct(productId),
     onSuccess: async (r) => {
       setDeleteOpen(false);
-      // The card is gone: drop its cache instead of refetching a row that no longer exists.
-      qc.removeQueries({ queryKey: key });
-      await qc.invalidateQueries({ queryKey: queryKeys.adminProducts(shop.id) });
-      void qc.invalidateQueries({ queryKey: ['admin', 'shop', shop.id] });
-      void qc.invalidateQueries({ queryKey: ['shop', shop.id] });
       toast.success('Товар удалён');
       if (r.media.failed) toast.warning('Товар удалён, но часть фото не удалось убрать из хранилища.');
-      navigate(`/admin/shops/${shop.slug}/products`, { replace: true });
+      if (barDirty.current) setLeaveTo(listPath);
+      else await finishDelete(listPath);
     },
     onError: (e) => {
       if (explainDeleteError(e, 'product').gone) {
@@ -229,18 +97,6 @@ export function ProductEditPage() {
     },
   });
 
-  if (isNew) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Новый товар</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ProductForm product={null} onSaved={(id) => navigate(`/admin/shops/${shop.slug}/products/${id}`, { replace: true })} />
-        </CardContent>
-      </Card>
-    );
-  }
   if (product.isPending) return <PageSpinner />;
   if (product.isError) return <ErrorState onRetry={() => void product.refetch()} />;
   if (!product.data) {
@@ -250,24 +106,33 @@ export function ProductEditPage() {
   const deleteError = remove.isError ? explainDeleteError(remove.error, 'product') : null;
   return (
     <div className="space-y-6">
+      {incomplete && (
+        <Alert role="status" aria-live="polite" data-testid="product-incomplete-alert">
+          <WarningCircleIcon aria-hidden />
+          <AlertDescription>
+            <p>{incomplete}</p>
+            <p>Добавьте недостающее ниже.</p>
+          </AlertDescription>
+        </Alert>
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button asChild variant="ghost" size="sm">
-          <Link to={`/admin/shops/${shop.slug}/products`}>← Все товары</Link>
+        <Button asChild variant="ghost" size="sm" className="max-lg:h-11">
+          <Link to={listPath}>← Все товары</Link>
         </Button>
         <div className="ml-auto flex flex-wrap gap-2">
           {p.archived_at ? (
-            <Button variant="outline" size="sm" onClick={() => archive.mutate(false)}>
+            <Button variant="outline" size="sm" className="max-lg:h-11" onClick={() => archive.mutate(false)}>
               <ArrowCounterClockwiseIcon aria-hidden /> Вернуть из архива
             </Button>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => archive.mutate(true)}>
+            <Button variant="outline" size="sm" className="max-lg:h-11" onClick={() => archive.mutate(true)}>
               <ArchiveIcon aria-hidden /> В архив
             </Button>
           )}
           <Button
             variant="outline"
             size="sm"
-            className="text-destructive hover:text-destructive"
+            className="text-destructive-text hover:text-destructive-text max-lg:h-11"
             onClick={() => {
               remove.reset();
               setDeleteOpen(true);
@@ -296,6 +161,7 @@ export function ProductEditPage() {
           deleteError?.suggest === 'archive' && !p.archived_at ? (
             <Button
               variant="outline"
+              className="max-lg:h-11"
               disabled={archive.isPending}
               onClick={() => archive.mutate(true, { onSuccess: () => setDeleteOpen(false) })}
               data-testid="product-delete-archive"
@@ -307,20 +173,21 @@ export function ProductEditPage() {
         confirmDisabled={deleteError?.suggest === 'archive'}
         onConfirm={() => remove.mutate()}
       />
-      <Card>
-        <CardHeader>
-          <CardTitle>Карточка товара</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ProductForm key={p.updated_at} product={p} onSaved={() => void qc.invalidateQueries({ queryKey: key })} />
-        </CardContent>
-      </Card>
+      {/* Keyed by the product, not by its `updated_at`: the card stays mounted when it is saved (the bar shows «Сохранено»). */}
+      <EditProductForm key={p.id} product={p} leaving={leaveTo !== null} />
       <Card>
         <CardHeader>
           <CardTitle>Варианты: вкусы, цвета и остатки</CardTitle>
         </CardHeader>
         <CardContent>
-          <VariantsEditor shopId={shop.id} productId={p.id} variants={p.product_variants} queryKey={key} />
+          <VariantsEditor
+            shopId={shop.id}
+            productId={p.id}
+            variants={p.product_variants}
+            queryKey={key}
+            multiWarehouse={shop.multi_warehouse === true}
+            onOptionOff={() => void refreshShopQueries(qc, shop.slug)}
+          />
         </CardContent>
       </Card>
       <Card>

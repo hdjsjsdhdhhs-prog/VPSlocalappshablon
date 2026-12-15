@@ -11,6 +11,14 @@ import { LaunchRedirect, NotFoundPage } from './LaunchRedirect';
 // The admin is a separate chunk: Mini App buyers never download it.
 const AdminRoutes = lazy(() => import('@/features/admin/AdminRoutes'));
 
+/**
+ * The live preview of the builder (the `iframe` of «Оформление»): its own chunk, buyers never download it. It is NOT a route of
+ * `router` below: it draws the storefront inside its own `MemoryRouter`, and a router can not sit inside the data router —
+ * `main.tsx` mounts this page instead of `RouterProvider` when the address is `BUILDER_PREVIEW_PATH`.
+ */
+export const BUILDER_PREVIEW_PATH = '/builder-preview';
+export const BuilderPreviewPage = lazy(() => import('@/features/admin/preview/BuilderPreviewPage'));
+
 /** The catalog lives on the shop home now; old `/catalog?category=…&q=…` links keep their filters. */
 function CatalogRedirect() {
   const { slug = '' } = useParams();

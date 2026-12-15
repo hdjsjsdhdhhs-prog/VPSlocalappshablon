@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminShopContext } from '../admin-context';
 import type { AdminShop } from '../api';
 import type * as FunctionsApi from '../functions-api';
 import type { BotView } from '../functions-api';
+import { SaveBar, SaveBarProvider } from '../save-bar';
 import { BotConnectionPage } from './BotConnectionPage';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), connect: vi.fn(), sync: vi.fn(), disconnect: vi.fn(), saveWelcome: vi.fn() }));
@@ -51,16 +53,43 @@ const connected: BotView = {
   },
 };
 
-function renderPage() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={qc}>
+/** The page inside the save bar of the shell (provider + bar), in a data router so the unsaved-changes guard works. */
+function Shell() {
+  return (
+    <SaveBarProvider>
+      <SaveBar />
       <AdminShopContext.Provider value={shop}>
-        <BotConnectionPage />
+        <Outlet />
       </AdminShopContext.Provider>
-    </QueryClientProvider>,
+    </SaveBarProvider>
   );
 }
+
+function renderPage() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/',
+        element: <Shell />,
+        children: [
+          { index: true, element: <BotConnectionPage /> },
+          { path: 'other', element: <p>Другая страница</p> },
+        ],
+      },
+    ],
+    { initialEntries: ['/'] },
+  );
+  render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+const barStatus = () => screen.getByTestId('save-bar-status');
+const barSave = () => screen.getByTestId('save-bar-save');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -83,7 +112,7 @@ describe('BotConnectionPage — not connected', () => {
     const input = screen.getByTestId('bot-token');
     expect(screen.getByLabelText('Токен Telegram-бота')).toBe(input);
     expect(input).toHaveAttribute('type', 'password');
-    expect(input).toHaveAttribute('placeholder', '123456789:AA...');
+    expect(input).toHaveAttribute('placeholder', '123456789:AA…');
     expect(input).toHaveAttribute('autocomplete', 'off');
     expect(screen.getByTestId('bot-connect')).toBeDisabled();
     await userEvent.type(input, TOKEN);
@@ -183,12 +212,15 @@ describe('BotConnectionPage — connected', () => {
     const link = screen.getByTestId('bot-manager-url');
     await userEvent.type(link, 'javascript:alert(1)');
     expect(screen.getByTestId('bot-manager-url-error')).toHaveTextContent('https://t.me/username');
-    expect(screen.getByTestId('bot-welcome-save')).toBeDisabled();
+    // Before the bar existed the button was disabled; now saving is refused with the reason in the bar and nothing is sent.
+    await userEvent.click(barSave());
+    expect(await screen.findByTestId('save-bar-error')).toHaveTextContent('Укажите Telegram менеджера в виде https://t.me/username или @username.');
+    expect(api.saveWelcome).not.toHaveBeenCalled();
     await userEvent.clear(link);
     await userEvent.type(link, '@noir_manager');
     expect(screen.queryByTestId('bot-manager-url-error')).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByTestId('bot-buttons-save'));
+    await userEvent.click(barSave());
     expect(api.saveWelcome).toHaveBeenCalledWith('shop-a', {
       welcomeText: 'Привет из {название_магазина} 🎉',
       openButtonText: 'Каталог',
@@ -250,7 +282,11 @@ describe('BotConnectionPage — connected', () => {
     const openEmoji = screen.getByTestId('bot-open-emoji');
     await userEvent.type(openEmoji, 'abc');
     expect(screen.getByTestId('bot-open-emoji-error')).toHaveTextContent('только из цифр');
-    expect(screen.getByTestId('bot-welcome-save')).toBeDisabled();
+    expect(openEmoji).toHaveAttribute('aria-invalid', 'true');
+    // Refused with the reason in the bar (the button used to be disabled); nothing is sent.
+    await userEvent.click(barSave());
+    expect(await screen.findByTestId('save-bar-error')).toHaveTextContent('ID эмодзи — только цифры');
+    expect(api.saveWelcome).not.toHaveBeenCalled();
     await userEvent.clear(openEmoji);
     await userEvent.type(openEmoji, FIRE);
     await userEvent.type(screen.getByTestId('bot-manager-emoji'), HAND);
@@ -258,7 +294,7 @@ describe('BotConnectionPage — connected', () => {
     expect(screen.getByTestId('bot-preview-button-1-premium')).toBeInTheDocument();
     expect(screen.getByTestId('bot-preview-button-2-premium')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByTestId('bot-welcome-save'));
+    await userEvent.click(barSave());
     expect(api.saveWelcome).toHaveBeenCalledWith('shop-a', {
       welcomeText: tagged,
       openButtonText: 'Открыть приложение',
@@ -314,5 +350,342 @@ describe('BotConnectionPage — connected', () => {
     renderPage();
     expect(await screen.findByTestId('bot-status')).toHaveTextContent('Ошибка подключения');
     expect(screen.getByTestId('bot-error')).toHaveTextContent('настройки изменил другой сервис');
+  });
+});
+
+const MANAGER = 'https://t.me/noir_manager';
+const withManager: BotView = { ...connected, settings: { ...connected.settings, welcome: { ...connected.settings.welcome, manager_url: MANAGER, customized: true } } };
+
+/** The server stores what it is sent (the link normalised) and answers with the whole view. */
+function echoSaveWelcome() {
+  api.saveWelcome.mockImplementation(
+    async (_id: string, w: { welcomeText: string; openButtonText: string; managerButtonText: string; managerUrl: string; openButtonEmojiId: string; managerButtonEmojiId: string }) => ({
+      ...connected,
+      settings: {
+        ...connected.settings,
+        welcome: {
+          welcome_text: w.welcomeText,
+          open_button_text: w.openButtonText.trim(),
+          manager_button_text: w.managerButtonText.trim(),
+          manager_url: w.managerUrl.startsWith('@') ? `https://t.me/${w.managerUrl.slice(1)}` : w.managerUrl || null,
+          open_button_emoji_id: w.openButtonEmojiId || null,
+          manager_button_emoji_id: w.managerButtonEmojiId || null,
+          customized: true,
+          updated_at: '2026-12-03T11:00:00Z',
+        },
+      },
+      menu_synced: false,
+    }),
+  );
+}
+
+describe('BotConnectionPage — панель сохранения', () => {
+  it('вместо двух кнопок одна панель: «Сохранить сообщение» и «Сохранить кнопки» нет, предпросмотр на месте', async () => {
+    api.get.mockResolvedValue(connected);
+    renderPage();
+    await screen.findByTestId('bot-welcome-text');
+    expect(screen.queryByTestId('bot-welcome-save')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('bot-buttons-save')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Сохранить (сообщение|кнопки)/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Сохранить/ })).toHaveLength(1);
+    expect(screen.queryAllByRole('form')).toHaveLength(0);
+    expect(barStatus()).toHaveTextContent('Все изменения сохранены');
+    expect(barSave()).toBeDisabled();
+    expect(screen.getByTestId('save-bar-hint')).toHaveTextContent('Изменения увидят новые обращения /start');
+    expect(screen.getByTestId('bot-preview')).toBeInTheDocument();
+  });
+
+  it('панели нет, пока бот не подключён и пока идёт загрузка', async () => {
+    let resolve!: (v: BotView) => void;
+    api.get.mockReturnValueOnce(new Promise<BotView>((r) => (resolve = r)));
+    renderPage();
+    expect(screen.getByText('Загрузка…')).toBeInTheDocument();
+    expect(screen.queryByTestId('save-bar')).not.toBeInTheDocument();
+    await act(async () => resolve(empty));
+    expect(await screen.findByTestId('bot-token')).toBeInTheDocument();
+    expect(screen.queryByTestId('save-bar')).not.toBeInTheDocument();
+  });
+
+  it('forbidden: панели нет', async () => {
+    const { AdminApiError } = await vi.importActual<typeof FunctionsApi>('../functions-api');
+    api.get.mockRejectedValue(new AdminApiError(403, 'forbidden', null));
+    renderPage();
+    await screen.findByText('Подключение бота доступно только владельцу магазина.');
+    expect(screen.queryByTestId('save-bar')).not.toBeInTheDocument();
+  });
+
+  it('ошибка загрузки: панели нет', async () => {
+    const { AdminApiError } = await vi.importActual<typeof FunctionsApi>('../functions-api');
+    api.get.mockRejectedValue(new AdminApiError(400, 'bad_request', null));
+    renderPage();
+    expect(await screen.findByText('Не удалось загрузить данные')).toBeInTheDocument();
+    expect(screen.queryByTestId('save-bar')).not.toBeInTheDocument();
+  });
+
+  it('панель появляется, когда бот подключается, и уходит вместе с формой при отключении', async () => {
+    api.get.mockResolvedValue(empty);
+    api.connect.mockResolvedValue({ ...connected, previous: null });
+    api.disconnect.mockResolvedValue({ ...empty, cleanup: { webhook_removed: true, menu_reset: true, telegram: 'ok' } });
+    renderPage();
+    await userEvent.type(await screen.findByTestId('bot-token'), TOKEN);
+    expect(screen.queryByTestId('save-bar')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('bot-connect'));
+    expect(await screen.findByTestId('save-bar')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('bot-disconnect'));
+    await userEvent.click(await screen.findByTestId('bot-confirm-ok'));
+    await waitFor(() => expect(screen.queryByTestId('save-bar')).not.toBeInTheDocument());
+  });
+
+  it('dirty по тексту приветствия: правка включает панель, возврат руками выключает', async () => {
+    api.get.mockResolvedValue(connected);
+    renderPage();
+    const text = await screen.findByTestId('bot-welcome-text');
+    await userEvent.type(text, '!');
+    expect(barStatus()).toHaveTextContent('Есть несохранённые изменения');
+    expect(barSave()).toBeEnabled();
+    await userEvent.type(text, '{Backspace}');
+    expect(barStatus()).toHaveTextContent('Все изменения сохранены');
+    expect(barSave()).toBeDisabled();
+  });
+
+  it('dirty по тексту кнопки; те же значения и пробелы по краям — не правка', async () => {
+    api.get.mockResolvedValue(connected);
+    renderPage();
+    const open = await screen.findByTestId('bot-open-text');
+    await userEvent.type(open, ' ');
+    expect(barSave()).toBeDisabled();
+    await userEvent.type(open, '{Backspace}{Backspace}');
+    expect(barSave()).toBeEnabled();
+    await userEvent.type(open, 'е');
+    expect(open).toHaveValue('Открыть приложение');
+    expect(barSave()).toBeDisabled();
+    const manager = screen.getByTestId('bot-manager-text');
+    await userEvent.type(manager, 'x');
+    expect(barStatus()).toHaveTextContent('Есть несохранённые изменения');
+    await userEvent.type(manager, '{Backspace}');
+    expect(barSave()).toBeDisabled();
+  });
+
+  it('«Отменить» возвращает черновик, предпросмотр и уведомление без запроса', async () => {
+    api.get.mockResolvedValue(withManager);
+    renderPage();
+    const text = await screen.findByTestId('bot-welcome-text');
+    await userEvent.type(text, ' лишнее');
+    await userEvent.type(screen.getByTestId('bot-open-text'), '!');
+    await userEvent.clear(screen.getByTestId('bot-manager-url'));
+    await userEvent.type(screen.getByTestId('bot-open-emoji'), '12345');
+    await userEvent.click(screen.getByRole('button', { name: 'Отменить изменения' }));
+    expect(screen.getByTestId('bot-welcome-text')).toHaveValue(WELCOME_DEFAULT);
+    expect(screen.getByTestId('bot-open-text')).toHaveValue('Открыть приложение');
+    expect(screen.getByTestId('bot-manager-url')).toHaveValue(MANAGER);
+    expect(screen.getByTestId('bot-open-emoji')).toHaveValue('');
+    expect(barStatus()).toHaveTextContent('Все изменения сохранены');
+    expect(api.saveWelcome).not.toHaveBeenCalled();
+  });
+
+  it('успех: «Сохранено» в панели, прежний текст уведомления, черновик — ответ сервера (ссылка нормализована), страница снова чистая', async () => {
+    api.get.mockResolvedValue(connected);
+    echoSaveWelcome();
+    renderPage();
+    const link = await screen.findByTestId('bot-manager-url');
+    await userEvent.type(link, '@noir_manager');
+    await userEvent.click(barSave());
+    await waitFor(() => expect(barStatus()).toHaveTextContent('Сохранено'));
+    expect(api.saveWelcome).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('bot-welcome-notice')).toHaveTextContent('Сохранено. Новые обращения /start получат обновлённое приветствие.');
+    expect(screen.getByTestId('bot-manager-url')).toHaveValue(MANAGER);
+    expect(barSave()).toBeDisabled();
+  });
+
+  it('ошибка сервера: текст в панели, черновик остаётся, уведомление ошибку не дублирует; «Повторить» отправляет то же', async () => {
+    const { AdminApiError } = await vi.importActual<typeof FunctionsApi>('../functions-api');
+    api.get.mockResolvedValue(connected);
+    api.saveWelcome.mockRejectedValueOnce(new AdminApiError(400, 'too_many_custom_emoji', null));
+    echoSaveWelcome();
+    renderPage();
+    const text = await screen.findByTestId('bot-welcome-text');
+    await userEvent.type(text, ' Новости');
+    await userEvent.type(screen.getByTestId('bot-open-text'), '!');
+    await userEvent.click(barSave());
+    expect(await screen.findByTestId('save-bar-error')).toHaveTextContent('В одном сообщении может быть не больше 100 Premium Emoji.');
+    expect(screen.getByTestId('save-bar-error-detail')).toHaveTextContent('В одном сообщении может быть не больше 100 Premium Emoji.');
+    expect(screen.queryByTestId('bot-welcome-notice')).not.toBeInTheDocument();
+    expect(screen.getByTestId('bot-welcome-text')).toHaveValue(`${WELCOME_DEFAULT} Новости`);
+    expect(screen.getByTestId('bot-open-text')).toHaveValue('Открыть приложение!');
+    expect(within(screen.getByTestId('save-bar')).getAllByRole('alert')).toHaveLength(1);
+
+    await userEvent.click(barSave());
+    await waitFor(() => expect(barStatus()).toHaveTextContent('Сохранено'));
+    expect(api.saveWelcome).toHaveBeenCalledTimes(2);
+    expect(api.saveWelcome.mock.calls[1]![1]).toMatchObject({ welcomeText: `${WELCOME_DEFAULT} Новости`, openButtonText: 'Открыть приложение!' });
+  });
+
+  it('пустой текст кнопки: поле помечено, рядом и в панели текст, запрос не уходит', async () => {
+    api.get.mockResolvedValue(connected);
+    renderPage();
+    const open = await screen.findByTestId('bot-open-text');
+    expect(open).not.toHaveAttribute('aria-invalid');
+    await userEvent.clear(open);
+    expect(open).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('bot-open-text-error')).toHaveTextContent('Введите текст кнопки');
+    expect(open).toHaveAccessibleDescription('Введите текст кнопки');
+    await userEvent.click(barSave());
+    expect(await screen.findByTestId('save-bar-error')).toHaveTextContent('Введите текст кнопки открытия');
+    expect(api.saveWelcome).not.toHaveBeenCalled();
+    expect(open).toHaveFocus();
+
+    await userEvent.type(open, 'Каталог');
+    expect(open).not.toHaveAttribute('aria-invalid');
+    const manager = screen.getByTestId('bot-manager-text');
+    await userEvent.clear(manager);
+    expect(manager).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('bot-manager-text-error')).toBeInTheDocument();
+    await userEvent.click(barSave());
+    expect(await screen.findByTestId('save-bar-error')).toHaveTextContent('Введите текст кнопки менеджера');
+    expect(api.saveWelcome).not.toHaveBeenCalled();
+  });
+
+  it('пустой текст приветствия и слишком длинный текст отклоняются с причиной в панели', async () => {
+    api.get.mockResolvedValue(connected);
+    renderPage();
+    const text = await screen.findByTestId('bot-welcome-text');
+    await userEvent.clear(text);
+    await userEvent.click(barSave());
+    expect(await screen.findByTestId('save-bar-error')).toHaveTextContent('Введите текст приветствия');
+    expect(api.saveWelcome).not.toHaveBeenCalled();
+    fireEvent.change(text, { target: { value: 'я'.repeat(4097) } });
+    expect(screen.getByTestId('bot-welcome-counter')).toHaveTextContent('4097 / 4096');
+    await userEvent.click(barSave());
+    await waitFor(() => expect(screen.getByTestId('save-bar-error')).toHaveTextContent('Приветствие длиннее 4096 символов'));
+    expect(api.saveWelcome).not.toHaveBeenCalled();
+  });
+
+  it('Enter в однострочном поле сохраняет один раз, без правок — ничего', async () => {
+    api.get.mockResolvedValue(connected);
+    echoSaveWelcome();
+    renderPage();
+    const open = await screen.findByTestId('bot-open-text');
+    await userEvent.type(open, '{Enter}');
+    expect(api.saveWelcome).not.toHaveBeenCalled();
+
+    await userEvent.type(open, '!{Enter}');
+    await waitFor(() => expect(barStatus()).toHaveTextContent('Сохранено'));
+    expect(api.saveWelcome).toHaveBeenCalledTimes(1);
+    expect(api.saveWelcome.mock.calls[0]![1]).toMatchObject({ openButtonText: 'Открыть приложение!' });
+  });
+
+  it('Enter в поле ссылки менеджера и в поле ID эмодзи тоже сохраняет', async () => {
+    api.get.mockResolvedValue(connected);
+    echoSaveWelcome();
+    renderPage();
+    await userEvent.type(await screen.findByTestId('bot-manager-url'), '@noir_manager{Enter}');
+    await waitFor(() => expect(api.saveWelcome).toHaveBeenCalledTimes(1));
+    await userEvent.type(screen.getByTestId('bot-manager-emoji'), '5368324170671202286{Enter}');
+    await waitFor(() => expect(api.saveWelcome).toHaveBeenCalledTimes(2));
+  });
+
+  it('Enter в многострочном тексте приветствия — перенос строки, а не сохранение', async () => {
+    api.get.mockResolvedValue(connected);
+    renderPage();
+    const text = await screen.findByTestId('bot-welcome-text');
+    await userEvent.type(text, '{Enter}Вторая строка');
+    expect(text).toHaveValue(`${WELCOME_DEFAULT}\nВторая строка`);
+    expect(api.saveWelcome).not.toHaveBeenCalled();
+    expect(barStatus()).toHaveTextContent('Есть несохранённые изменения');
+  });
+
+  it('Ctrl+S сохраняет', async () => {
+    api.get.mockResolvedValue(connected);
+    echoSaveWelcome();
+    renderPage();
+    await userEvent.type(await screen.findByTestId('bot-open-text'), '!');
+    fireEvent.keyDown(document, { code: 'KeyS', key: 's', ctrlKey: true });
+    await waitFor(() => expect(api.saveWelcome).toHaveBeenCalledTimes(1));
+  });
+
+  it('уход со страницы с правками спрашивает «Сохранить изменения?»; «Остаться» оставляет черновик, без правок вопроса нет', async () => {
+    api.get.mockResolvedValue(connected);
+    const router = renderPage();
+    await userEvent.type(await screen.findByTestId('bot-open-text'), '!');
+    await act(async () => {
+      void router.navigate('/other');
+    });
+    expect(await screen.findByText('Сохранить изменения?')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('unsaved-stay'));
+    await waitFor(() => expect(screen.queryByText('Сохранить изменения?')).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe('/');
+    expect(screen.getByTestId('bot-open-text')).toHaveValue('Открыть приложение!');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Отменить изменения' }));
+    await act(async () => {
+      void router.navigate('/other');
+    });
+    expect(await screen.findByText('Другая страница')).toBeInTheDocument();
+    expect(screen.queryByText('Сохранить изменения?')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('save-bar')).not.toBeInTheDocument();
+  });
+
+  it('пока идёт проверка подключения, панель заблокирована; потом снова доступна', async () => {
+    api.get.mockResolvedValue(connected);
+    let finish!: (v: unknown) => void;
+    api.sync.mockReturnValueOnce(new Promise((r) => (finish = r)));
+    renderPage();
+    await userEvent.type(await screen.findByTestId('bot-open-text'), '!');
+    expect(barSave()).toBeEnabled();
+    await userEvent.click(screen.getByTestId('bot-sync'));
+    await waitFor(() => expect(barSave()).toBeDisabled());
+    await act(async () => finish({ ...connected, webhook_ok: true }));
+    await waitFor(() => expect(barSave()).toBeEnabled());
+    // The check refreshed the stored welcome with the same values: the draft stays and is still an edit.
+    expect(screen.getByTestId('bot-open-text')).toHaveValue('Открыть приложение!');
+  });
+
+  it('правка судится по текущему сохранённому: после проверки подключения с новым приветствием от сервера черновик, равный ему, чист', async () => {
+    api.get.mockResolvedValue(connected);
+    api.sync.mockResolvedValue({
+      ...connected,
+      settings: { ...connected.settings, welcome: { ...connected.settings.welcome, open_button_text: 'Каталог' } },
+      webhook_ok: true,
+    });
+    renderPage();
+    const open = await screen.findByTestId('bot-open-text');
+    await userEvent.clear(open);
+    await userEvent.type(open, 'Каталог');
+    expect(barSave()).toBeEnabled();
+    await userEvent.click(screen.getByTestId('bot-sync'));
+    await waitFor(() => expect(barStatus()).toHaveTextContent('Все изменения сохранены'));
+    expect(open).toHaveValue('Каталог');
+  });
+});
+
+describe('BotConnectionPage — окно отключения при несохранённых правках', () => {
+  it('при правках в окне «Отключить бота?» есть строка о том, что они пропадут; без правок её нет', async () => {
+    api.get.mockResolvedValue(connected);
+    renderPage();
+    await userEvent.click(await screen.findByTestId('bot-disconnect'));
+    expect(await screen.findByTestId('bot-confirm')).toHaveTextContent('Отключить бота?');
+    expect(screen.queryByTestId('bot-confirm-unsaved')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+    await waitFor(() => expect(screen.queryByTestId('bot-confirm')).not.toBeInTheDocument());
+
+    await userEvent.type(screen.getByTestId('bot-open-text'), '!');
+    await userEvent.click(screen.getByTestId('bot-disconnect'));
+    expect(await screen.findByTestId('bot-confirm-unsaved')).toHaveTextContent('Несохранённые изменения приветствия пропадут.');
+    expect(screen.getByTestId('bot-confirm')).toHaveTextContent('Отключить бота?');
+  });
+
+  it('при замене бота строки нет: форма остаётся, правки не пропадают', async () => {
+    api.get.mockResolvedValue(connected);
+    api.connect.mockResolvedValue({ ...connected, previous: { bot_username: 'noir_shop_bot', webhook_removed: true, menu_reset: true, error: null } });
+    renderPage();
+    await userEvent.type(await screen.findByTestId('bot-open-text'), '!');
+    await userEvent.click(screen.getByTestId('bot-replace'));
+    await userEvent.type(within(screen.getByTestId('bot-replace-form')).getByTestId('bot-token'), TOKEN);
+    await userEvent.click(within(screen.getByTestId('bot-replace-form')).getByTestId('bot-connect'));
+    expect(await screen.findByTestId('bot-confirm')).toHaveTextContent('Заменить бота?');
+    expect(screen.queryByTestId('bot-confirm-unsaved')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('bot-confirm-ok'));
+    await screen.findByText(/Прежний бот @noir_shop_bot отключён/);
+    expect(screen.getByTestId('bot-open-text')).toHaveValue('Открыть приложение!');
   });
 });

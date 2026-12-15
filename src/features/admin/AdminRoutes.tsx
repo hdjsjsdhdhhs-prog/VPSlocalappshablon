@@ -9,7 +9,8 @@ import { useAssurance } from './mfa';
 import { MfaPage } from './pages/MfaPage';
 import { useIsPlatformAdmin } from './use-platform-admin';
 import { CategoriesPage } from './pages/CategoriesPage';
-import { DashboardPage } from './pages/DashboardPage';
+import { FulfillmentPage } from './pages/FulfillmentPage';
+import { HubPage } from './pages/HubPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { OrdersPage } from './pages/OrdersPage';
@@ -19,6 +20,7 @@ import { ProductsPage } from './pages/ProductsPage';
 import { SetPasswordPage } from './pages/SetPasswordPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ShopsPage } from './pages/ShopsPage';
+import { StorePage } from './pages/StorePage';
 
 function RequireAuth() {
   const { session, loading } = useSession();
@@ -54,12 +56,14 @@ export default function AdminRoutes() {
         <Route element={<RequireAuth />}>
           <Route path="shops" element={<ShopsPage />} />
           <Route path="shops/:slug" element={<AdminShopLayout />}>
-            <Route index element={<DashboardPage />} />
+            <Route index element={<HubPage />} />
             <Route path="products" element={<ProductsPage />} />
             <Route path="products/:productId" element={<ProductEditPage />} />
             <Route path="categories" element={<CategoriesPage />} />
             <Route path="orders" element={<OrdersPage />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="fulfillment" element={<FulfillmentPage />} />
+            <Route path="store" element={<StorePage />} />
             <Route path="notifications" element={<NotificationsPage />} />
             <Route path="bot" element={<BotConnectionPage />} />
             <Route path="broadcast" element={<BroadcastPage />} />

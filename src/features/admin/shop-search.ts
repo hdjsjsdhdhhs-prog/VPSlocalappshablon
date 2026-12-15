@@ -1,11 +1,3 @@
-export const SHOP_SECTIONS = [
-  { to: 'products', label: 'Товары' },
-  { to: 'categories', label: 'Категории' },
-  { to: 'orders', label: 'Заказы' },
-  { to: 'settings', label: 'Настройки' },
-  { to: 'notifications', label: 'Уведомления' },
-] as const;
-
 export function storefrontPath(slug: string): string {
   return `/s/${slug}/`;
 }

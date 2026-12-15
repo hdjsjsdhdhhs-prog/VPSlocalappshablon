@@ -1,8 +1,31 @@
 import imageCompression from 'browser-image-compression';
+// The library's own script, served with the app (hashed file in dist/assets): the compression worker loads it with importScripts.
+import compressionScript from 'browser-image-compression/dist/browser-image-compression.js?url';
 import { IMAGE_SETTINGS, type ImageKind } from '@/config/images';
 import { supabase } from '@/lib/supabase';
 
 export class ImageValidationError extends Error {}
+
+/**
+ * Address of the worker's script on our own origin. Without it the library falls back to a third-party CDN
+ * (an outside request on every upload). It must be absolute: importScripts inside a blob: worker cannot resolve a relative one.
+ */
+export function compressionWorkerUrl(): string {
+  return new URL(compressionScript, location.href).href;
+}
+
+/** Options of one compression: the central settings of the kind, the worker script from our own origin. */
+export function compressionOptions(kind: ImageKind, libURL: string) {
+  const opts = IMAGE_SETTINGS[kind];
+  return {
+    maxSizeMB: opts.maxSizeMB,
+    maxWidthOrHeight: opts.maxWidthOrHeight,
+    initialQuality: opts.quality,
+    fileType: kind === 'broadcast' ? 'image/jpeg' : 'image/webp',
+    useWebWorker: true,
+    libURL,
+  };
+}
 
 /** Validates and compresses an image in the browser (WebP; JPEG for a broadcast photo) using the central settings. */
 export async function prepareImage(file: File, kind: ImageKind): Promise<File> {
@@ -11,14 +34,7 @@ export async function prepareImage(file: File, kind: ImageKind): Promise<File> {
   if (file.size > IMAGE_SETTINGS.maxSourceBytes) {
     throw new ImageValidationError(`Файл больше ${IMAGE_SETTINGS.maxSourceBytes / 1024 / 1024} МБ.`);
   }
-  const opts = IMAGE_SETTINGS[kind];
-  const compressed = await imageCompression(file, {
-    maxSizeMB: opts.maxSizeMB,
-    maxWidthOrHeight: opts.maxWidthOrHeight,
-    initialQuality: opts.quality,
-    fileType: jpeg ? 'image/jpeg' : 'image/webp',
-    useWebWorker: true,
-  });
+  const compressed = await imageCompression(file, compressionOptions(kind, compressionWorkerUrl()));
   if (compressed.size > IMAGE_SETTINGS.maxUploadBytes) {
     throw new ImageValidationError('Не удалось сжать изображение до допустимого размера.');
   }

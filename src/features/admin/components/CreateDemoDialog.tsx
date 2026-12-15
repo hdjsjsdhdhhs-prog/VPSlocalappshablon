@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DIALOG_SCROLL } from './platform-shop-classes';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -75,11 +76,11 @@ export function CreateDemoDialog({ shops, open, onOpenChange }: { shops: Platfor
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent data-testid="create-demo-dialog">
+      <DialogContent data-testid="create-demo-dialog" className={DIALOG_SCROLL}>
         <DialogHeader>
           <DialogTitle>Создать DEMO-магазин</DialogTitle>
           <DialogDescription>
-            Отдельный магазин с собственным shop_id на основе DEMO-шаблона: каталог, фото, оформление. Покупатели видят баннер
+            Отдельный магазин на основе DEMO-шаблона: каталог, фото, оформление. Покупатели видят баннер
             DEMO, демо-профиль и тестовый заказ; настоящие заказы не создаются.
           </DialogDescription>
         </DialogHeader>
@@ -94,10 +95,10 @@ export function CreateDemoDialog({ shops, open, onOpenChange }: { shops: Platfor
             </Alert>
             <div className="space-y-1.5">
               <Label htmlFor="demo-url">Публичная ссылка</Label>
-              <Input id="demo-url" readOnly value={url} onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" data-testid="create-demo-url" />
+              <Input id="demo-url" readOnly value={url} onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs max-lg:h-11" data-testid="create-demo-url" />
               <div className="flex flex-wrap gap-2">
-                <CopyLinkButton url={url} testId="create-demo-copy" />
-                <Button asChild size="sm" variant="ghost">
+                <CopyLinkButton url={url} testId="create-demo-copy" touch />
+                <Button asChild size="sm" variant="ghost" className="max-lg:h-11">
                   <a href={url} target="_blank" rel="noreferrer">
                     Открыть витрину
                   </a>
@@ -119,6 +120,7 @@ export function CreateDemoDialog({ shops, open, onOpenChange }: { shops: Platfor
               <Label htmlFor="demo-name">Название магазина</Label>
               <Input
                 id="demo-name"
+                className="max-lg:h-11"
                 value={name}
                 maxLength={80}
                 autoComplete="off"
@@ -137,7 +139,7 @@ export function CreateDemoDialog({ shops, open, onOpenChange }: { shops: Platfor
                 maxLength={40}
                 autoComplete="off"
                 spellCheck={false}
-                className="font-mono"
+                className="font-mono max-lg:h-11"
                 aria-invalid={(slug !== '' && !slugValid) || slugTaken || undefined}
                 aria-describedby="demo-slug-hint"
                 onChange={(e) => {
@@ -172,7 +174,7 @@ export function CreateDemoDialog({ shops, open, onOpenChange }: { shops: Platfor
                 </Alert>
               ) : (
                 <Select value={templateId} onValueChange={setTemplateId}>
-                  <SelectTrigger id="demo-template" className="w-full" data-testid="create-demo-template">
+                  <SelectTrigger id="demo-template" className="w-full max-lg:data-[size=default]:h-11" data-testid="create-demo-template">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -195,13 +197,13 @@ export function CreateDemoDialog({ shops, open, onOpenChange }: { shops: Platfor
 
         <DialogFooter>
           {created ? (
-            <Button onClick={() => close(false)}>Готово</Button>
+            <Button className="max-lg:h-11" onClick={() => close(false)}>Готово</Button>
           ) : (
             <>
-              <Button variant="ghost" onClick={() => close(false)}>
+              <Button variant="ghost" className="max-lg:h-11" onClick={() => close(false)}>
                 Отмена
               </Button>
-              <Button type="submit" form="create-demo-form" disabled={!canSubmit || create.isPending} data-testid="create-demo-submit">
+              <Button type="submit" form="create-demo-form" className="max-lg:h-11" disabled={!canSubmit || create.isPending} data-testid="create-demo-submit">
                 {create.isPending ? 'Создаём…' : 'Создать'}
               </Button>
             </>

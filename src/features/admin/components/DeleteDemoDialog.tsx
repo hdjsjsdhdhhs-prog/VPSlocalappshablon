@@ -5,6 +5,7 @@ import { PageSpinner } from '@/components/state-views';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DIALOG_SCROLL } from './platform-shop-classes';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { queryKeys } from '@/domain/query-keys';
@@ -61,7 +62,7 @@ export function DeleteDemoDialog({ shop, open, onOpenChange }: { shop: PlatformS
 
   return (
     <Dialog open={open} onOpenChange={(v) => !pending && onOpenChange(v)}>
-      <DialogContent data-testid="demo-delete-dialog">
+      <DialogContent data-testid="demo-delete-dialog" className={DIALOG_SCROLL}>
         <DialogHeader>
           <DialogTitle>Удалить DEMO «{shop.name}»?</DialogTitle>
           <DialogDescription>
@@ -136,6 +137,7 @@ export function DeleteDemoDialog({ shop, open, onOpenChange }: { shop: PlatformS
                 </Label>
                 <Input
                   id="demo-delete-confirm"
+                  className="max-lg:h-11"
                   autoComplete="off"
                   value={typed}
                   onChange={(e) => setTyped(e.target.value)}
@@ -154,17 +156,18 @@ export function DeleteDemoDialog({ shop, open, onOpenChange }: { shop: PlatformS
         )}
 
         <DialogFooter>
-          <Button variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" className="max-lg:h-11" disabled={pending} onClick={() => onOpenChange(false)}>
             {completed ? 'Готово' : 'Отмена'}
           </Button>
           {!completed &&
             (inProgress ? (
-              <Button variant="destructive" disabled={pending} onClick={() => resume.mutate()} data-testid="demo-delete-resume">
+              <Button variant="destructive" className="max-lg:h-11" disabled={pending} onClick={() => resume.mutate()} data-testid="demo-delete-resume">
                 {pending ? 'Удаляем…' : 'Продолжить удаление'}
               </Button>
             ) : (
               <Button
                 variant="destructive"
+                className="max-lg:h-11"
                 disabled={pending || !p || p.status !== 'ready' || typed.trim() !== shop.slug}
                 onClick={() => remove.mutate()}
                 data-testid="demo-delete-confirm"

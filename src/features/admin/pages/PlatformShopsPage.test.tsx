@@ -85,7 +85,7 @@ describe('Все магазины платформы', () => {
     renderAt(<PlatformShopsPage />);
     const rows = await screen.findAllByTestId('platform-shop');
     expect(rows).toHaveLength(2);
-    expect(screen.getByTestId('platform-summary')).toHaveTextContent('Всего: 2 · live: 1 · preview: 1');
+    expect(screen.getByTestId('platform-summary')).toHaveTextContent('Всего: 2 · опубликованы: 1 · предпросмотр: 1');
     expect(within(rows[1]!).getByTestId('platform-shop-owner')).toHaveTextContent('client@local.test');
     expect(rows[1]).toHaveTextContent('передан 20.10.2026');
     expect(within(rows[0]!).getByRole('link', { name: 'Админка' })).toHaveAttribute('href', '/admin/shops/noir-vapor');
@@ -105,6 +105,27 @@ describe('Все магазины платформы', () => {
     expect(screen.queryByRole('link', { name: 'Все магазины платформы' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('platform-create-demo')).not.toBeInTheDocument();
     expect(screen.queryByTestId('platform-create-demo-hint')).not.toBeInTheDocument();
+  });
+
+  it('the summary and the mode chips are in Russian: no «live»/«preview» in them; the create dialog says nothing about shop_id', async () => {
+    platform.list.mockResolvedValue([
+      shop('noir-vapor', 'Noir Vapor', 'creator@local.test'),
+      shop('mint-lab', 'Mint Lab', 'client@local.test', { mode: 'preview' }),
+      shop('tpl-demo', 'Шаблон', null, { is_demo: true }),
+    ]);
+    renderAt(<PlatformShopsPage />);
+    const rows = await screen.findAllByTestId('platform-shop');
+    const summary = screen.getByTestId('platform-summary');
+    expect(summary).toHaveTextContent('Всего: 3 · опубликованы: 2 · предпросмотр: 1 · DEMO: 1');
+    expect(summary.textContent).not.toMatch(/live|preview/i);
+    expect(within(rows[0]!).getByText('Опубликован')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('Предпросмотр')).toBeInTheDocument();
+    for (const row of rows) expect(within(row).queryByText(/^(live|preview)$/i)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId('platform-create-demo'));
+    const dialog = screen.getByTestId('create-demo-dialog');
+    expect(dialog).toHaveTextContent('Отдельный магазин на основе DEMO-шаблона: каталог, фото, оформление.');
+    expect(dialog.textContent).not.toMatch(/shop_id/);
   });
 
   it('hand-over: find an existing account, review who loses access, transfer, show the verified result', async () => {
@@ -406,21 +427,17 @@ describe('Мои магазины', () => {
     renderAt(<ShopsPage />);
     const cards = await screen.findAllByTestId('my-shop');
     expect(cards).toHaveLength(2);
-    expect(cards[0]).toHaveTextContent('live');
+    expect(cards[0]).toHaveTextContent('Опубликован');
     expect(cards[0]).toHaveTextContent('DEMO');
     expect(cards[0]).toHaveTextContent('/s/noir-vapor/');
-    expect(cards[1]).toHaveTextContent('preview');
+    expect(cards[1]).toHaveTextContent('Предпросмотр');
     expect(cards[1]).toHaveTextContent('Менеджер');
-    for (const [name, href] of [
-      ['Управление', '/admin/shops/noir-vapor'],
-      ['Товары', '/admin/shops/noir-vapor/products'],
-      ['Категории', '/admin/shops/noir-vapor/categories'],
-      ['Заказы', '/admin/shops/noir-vapor/orders'],
-      ['Настройки', '/admin/shops/noir-vapor/settings'],
-      ['Уведомления', '/admin/shops/noir-vapor/notifications'],
-    ] as const) {
-      expect(within(cards[0]!).getByRole('link', { name })).toHaveAttribute('href', href);
-    }
+    // The six section links are gone from the tile (0055): one touch leads into the admin of the shop, its hub gives every section.
+    expect(within(cards[0]!).getByRole('link', { name: /Открыть админку/ })).toHaveAttribute('href', '/admin/shops/noir-vapor');
+    const storefront = within(cards[0]!).getByRole('link', { name: /Витрина/ });
+    expect(storefront).toHaveAttribute('href', '/s/noir-vapor/');
+    expect(storefront).toHaveAttribute('target', '_blank');
+    expect(storefront.getAttribute('rel')).toContain('noreferrer');
     await userEvent.type(screen.getByRole('searchbox', { name: 'Поиск магазинов' }), 'neon');
     expect(screen.getAllByTestId('my-shop')).toHaveLength(1);
     await userEvent.clear(screen.getByRole('searchbox', { name: 'Поиск магазинов' }));
@@ -674,7 +691,7 @@ describe('Все магазины платформы: фильтр по типу
 
   it('счётчик «Всего…» не зависит от фильтра; «Показано: K из N» только при сужении', async () => {
     await open();
-    const summary = 'Всего: 5 · live: 3 · preview: 2 · DEMO: 3';
+    const summary = 'Всего: 5 · опубликованы: 3 · предпросмотр: 2 · DEMO: 3';
     expect(screen.getByTestId('platform-summary')).toHaveTextContent(summary);
     expect(screen.queryByTestId('platform-shown')).not.toBeInTheDocument();
 
@@ -1050,7 +1067,7 @@ describe('Все магазины платформы: личные пометк�
   describe('счётчики', () => {
     it('«Показано: K из N» учитывает фильтр по пометке; «Всего…» не меняется', async () => {
       await open();
-      const summary = 'Всего: 8 · live: 6 · preview: 2 · DEMO: 2';
+      const summary = 'Всего: 8 · опубликованы: 6 · предпросмотр: 2 · DEMO: 2';
       expect(screen.getByTestId('platform-summary')).toHaveTextContent(summary);
       expect(screen.queryByTestId('platform-shown')).not.toBeInTheDocument();
       await userEvent.click(screen.getByTestId('platform-mark-filter-declined'));
