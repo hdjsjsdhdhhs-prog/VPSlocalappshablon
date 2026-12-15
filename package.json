@@ -8,7 +8,10 @@
     "node": ">=22"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild", "supabase"]
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "supabase"
+    ]
   },
   "scripts": {
     "dev": "vite",
@@ -42,6 +45,8 @@
     "dev:tg-link": "tsx scripts/dev-telegram-link.ts",
     "telegram:mock": "tsx scripts/telegram-mock.ts",
     "dev:demo-accounts": "tsx scripts/dev-demo-accounts.ts",
+    "ui:shots": "tsx scripts/ui-shots/run.ts",
+    "ui:audit": "tsx scripts/ui-shots/audit.ts",
     "bridge:status": "tsx scripts/agent-bridge.ts status",
     "bridge:wait": "tsx scripts/agent-bridge.ts wait",
     "mbridge:status": "tsx scripts/multi-bridge.ts status",
@@ -69,6 +74,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.64.0",
     "@tailwindcss/vite": "^4.3.3",
