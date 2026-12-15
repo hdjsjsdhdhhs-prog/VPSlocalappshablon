@@ -37,8 +37,12 @@ test('owner sets the Telegram channel button in the admin → only their storefr
   await admin.getByLabel('Email').fill(owners()['mint-lab']!.email);
   await admin.getByLabel('Пароль').fill(owners()['mint-lab']!.password);
   await admin.getByRole('button', { name: 'Войти' }).click();
-  await admin.getByRole('link', { name: /Mint Lab/ }).click();
-  await admin.getByRole('navigation', { name: 'Разделы магазина' }).getByRole('link', { name: 'Оформление', exact: true }).click();
+  await admin.getByTestId('my-shop').filter({ hasText: 'Mint Lab' }).getByRole('link', { name: 'Открыть админку: Mint Lab' }).click();
+  await admin.getByRole('navigation', { name: 'Разделы магазина' }).getByRole('link', { name: 'Магазин и контакты', exact: true }).click();
+  const saveBar = admin.getByTestId('save-bar-save');
+  const saveStatus = admin.getByTestId('save-bar-status');
+  // The reason of a failed save is in the alert; on a phone-wide window only its short text is visible, so read the text content.
+  const saveError = admin.getByTestId('save-bar-error');
 
   const label = admin.getByLabel('Название кнопки');
   const url = admin.getByLabel('Ссылка на канал');
@@ -47,15 +51,15 @@ test('owner sets the Telegram channel button in the admin → only their storefr
   // Unsafe / foreign links are refused and nothing is stored.
   await url.fill('javascript:alert(1)');
   await expect(admin.getByText(/Нужна ссылка Telegram/)).toBeVisible();
-  await admin.getByTestId('settings-save').click();
-  await expect(admin.getByText(/Ссылка на канал: укажите/)).toBeVisible();
+  await saveBar.click();
+  await expect(saveError).toContainText('Ссылка на канал: укажите');
   let { data } = await db.from('shops').select('info').eq('slug', 'mint-lab').single();
   expect((data!.info as Record<string, string>).telegramChannelUrl ?? '').toBe('');
 
   await label.fill('Новости Mint Lab');
   await url.fill('@mint_lab_news');
-  await admin.getByTestId('settings-save').click();
-  await expect(admin.getByText(/Сохранено/)).toBeVisible();
+  await saveBar.click();
+  await expect(saveStatus).toContainText('Сохранено');
   await expect(url).toHaveValue('https://t.me/mint_lab_news');
   ({ data } = await db.from('shops').select('info').eq('slug', 'mint-lab').single());
   expect(data!.info).toMatchObject({ telegramChannelUrl: 'https://t.me/mint_lab_news', telegramChannelLabel: 'Новости Mint Lab' });
@@ -76,8 +80,12 @@ test('owner sets the Telegram channel button in the admin → only their storefr
 
   // Clearing the link hides the button.
   await url.fill('');
-  await admin.getByTestId('settings-save').click();
-  await expect(admin.getByText(/Сохранено/).last()).toBeVisible();
+  await saveBar.click();
+  // «Сохранено» of the previous save may still be on the bar (it stays 3 s): wait for the stored value itself.
+  await expect
+    .poll(async () => ((await db.from('shops').select('info').eq('slug', 'mint-lab').single()).data!.info as Record<string, string>).telegramChannelUrl ?? '')
+    .toBe('');
+  await expect(saveStatus).toContainText('Сохранено');
   await openShop(page, 'mint-lab');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByTestId('telegram-channel-link')).toHaveCount(0);

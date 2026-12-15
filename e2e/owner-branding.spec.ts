@@ -32,21 +32,32 @@ test('owner changes name, palette and logo in the admin → storefront updates w
   await admin.getByLabel('Пароль').fill(owners()['mint-lab']!.password);
   await admin.getByRole('button', { name: 'Войти' }).click();
   await expect(admin.getByRole('heading', { name: 'Мои магазины' })).toBeVisible();
-  await admin.getByRole('link', { name: /Mint Lab/ }).click();
-  await admin.getByRole('navigation', { name: 'Разделы магазина' }).getByRole('link', { name: 'Оформление', exact: true }).click();
+  await admin.getByTestId('my-shop').filter({ hasText: 'Mint Lab' }).getByRole('link', { name: 'Открыть админку: Mint Lab' }).click();
+  const tabs = admin.getByRole('navigation', { name: 'Разделы магазина' });
+  const saveStatus = admin.getByTestId('save-bar-status');
 
+  // «Магазин и контакты»: the name (the save bar saves it) and the logo (uploads at once).
+  await tabs.getByRole('link', { name: 'Магазин и контакты', exact: true }).click();
   // The storefront has no featured block, so its toggle is gone from the admin too.
   await expect(admin.getByText('Показывать категории')).toBeVisible();
   await expect(admin.getByText('Показывать рекомендуемые')).toHaveCount(0);
 
   await admin.getByTestId('settings-name').fill('Mint Lab Renamed');
-  await admin.getByLabel('Основной (кнопки) (hex)').fill('#7c3aed');
-  await admin.getByTestId('settings-save').click();
-  await expect(admin.getByText(/Сохранено/)).toBeVisible();
+  await admin.getByTestId('save-bar-save').click();
+  await expect(saveStatus).toContainText('Сохранено');
 
   // Logo upload goes through browser-image-compression → Storage (policy-checked) → shops.logo_path
   await admin.getByLabel('Логотип: выбрать файл').setInputFiles(join(process.cwd(), 'tenants', 'noir-vapor', 'assets', 'logo.png'));
   await expect(admin.getByText('Изображение сохранено')).toBeVisible();
+
+  // «Оформление»: the palette is a separate page with its own save.
+  await tabs.getByRole('link', { name: 'Оформление', exact: true }).click();
+  // The 11 colours sit in the fold-out «Точная настройка цветов» (closed by default).
+  await admin.getByRole('button', { name: 'Точная настройка цветов' }).click();
+  await admin.getByLabel('Основной (кнопки) (hex)').fill('#7c3aed');
+  await admin.getByTestId('save-bar-save').click();
+  await expect(saveStatus).toContainText('Сохранено');
+
   const { data: after } = await db.from('shops').select('id, name, logo_path, theme_config').eq('slug', 'mint-lab').single();
   expect(after!.name).toBe('Mint Lab Renamed');
   expect((after!.theme_config as { primary: string }).primary).toBe('#7c3aed');

@@ -66,7 +66,7 @@ test('owner sets a discount → storefront shows it with the old price struck �
 
   // Not a discount: equal to (or above) the regular price. Nothing is saved.
   await discount.fill('690');
-  await admin.getByTestId('product-save').click();
+  await admin.getByTestId('save-bar-save').click();
   await expect(admin.getByTestId('product-discount-error')).toHaveText('Цена со скидкой должна быть ниже обычной цены');
   expect(await prices()).toEqual({ base_price_minor: 69_000, discount_price_minor: null });
 
@@ -74,8 +74,8 @@ test('owner sets a discount → storefront shows it with the old price struck �
   await expect(admin.getByTestId('product-discount-error')).toHaveCount(0);
   await expect(admin.getByTestId('product-discount-preview')).toContainText(/590\s?₽/);
   await expect(admin.getByTestId('product-discount-preview').locator('s')).toHaveText(LIST);
-  await admin.getByTestId('product-save').click();
-  await expect(admin.getByText('Товар сохранён')).toBeVisible();
+  await admin.getByTestId('save-bar-save').click();
+  await expect(admin.getByTestId('save-bar-status')).toContainText('Сохранено');
   await expect.poll(prices).toEqual({ base_price_minor: 69_000, discount_price_minor: 59_000 });
   // The product list shows both prices too.
   await admin.goto(`/admin/shops/${slug}/products`);
@@ -131,7 +131,7 @@ test('owner sets a discount → storefront shows it with the old price struck �
   await admin.goto(`/admin/shops/${slug}/products/${shop.productId}`);
   await expect(admin.getByTestId('product-discount-input')).toHaveValue('590');
   await admin.getByTestId('product-discount-input').fill('');
-  await admin.getByTestId('product-save').click();
+  await admin.getByTestId('save-bar-save').click();
   await expect.poll(prices).toEqual({ base_price_minor: 69_000, discount_price_minor: null });
 
   // Storefront: the regular price again, nothing struck.

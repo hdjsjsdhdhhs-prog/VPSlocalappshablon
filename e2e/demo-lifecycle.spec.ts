@@ -279,9 +279,13 @@ test('"Передать клиенту": invitation e-mail → client sets a pas
   await cp.evaluate(() => localStorage.clear());
   await login(cp, { email: clientEmail, password });
 
-  // Owner settings: fulfillment switches; the old legal notice field is gone.
+  // Owner settings: the old legal notice field is gone from «Оформление» (and from «Магазин и контакты»);
+  // fulfillment switches live on «Склады и получение».
   await cp.goto(`/admin/shops/${slug}/settings`);
   await expect(cp.getByLabel('Юридическое уведомление')).toHaveCount(0);
+  await cp.goto(`/admin/shops/${slug}/store`);
+  await expect(cp.getByLabel('Юридическое уведомление')).toHaveCount(0);
+  await cp.goto(`/admin/shops/${slug}/fulfillment`);
   const card = cp.getByTestId('settings-fulfillment');
   await card.getByTestId('settings-pickup-instructions').fill('Самовывоз: ул. Мира, 1, ежедневно 10:00–20:00');
   await card.getByTestId('settings-delivery').click();
@@ -289,8 +293,8 @@ test('"Передать клиенту": invitation e-mail → client sets a pas
   await expect(card.getByTestId('settings-fulfillment-warning')).toBeVisible();
   await card.getByTestId('settings-pickup').click();
   await expect(card.getByTestId('settings-fulfillment-warning')).toHaveCount(0);
-  await cp.getByTestId('settings-save').click();
-  await expect(cp.getByText(/Сохранено/)).toBeVisible();
+  await cp.getByTestId('save-bar-save').click();
+  await expect(cp.getByTestId('save-bar-status')).toContainText('Сохранено');
   await ctx.close();
 
   const { data: saved } = await db.from('shops').select('delivery_enabled, pickup_enabled, pickup_instructions').eq('slug', slug).single();
