@@ -67,6 +67,62 @@ describe('formatOrderNotification', () => {
   });
 });
 
+describe('formatOrderNotification: the warehouse of the order', () => {
+  const input = (over: Record<string, unknown> = {}) => ({
+    shopName: 'Noir Vapor',
+    order: { ...order, fulfillment_method: 'pickup' as const, delivery_address: null, ...over },
+    customerTgId: 777,
+    customer: { username: 'irina_tg' },
+  });
+
+  // The whole text of an order without a warehouse, written out line by line (taken from the format before warehouses existed).
+  it('an order without a warehouse (key absent, null, or a nameless object) is the same text, byte for byte', () => {
+    const before = [
+      '🛒 <b>Новый заказ №42</b> — Noir Vapor',
+      '',
+      '<b>Покупатель:</b> @irina_tg (Telegram ID 777)',
+      '<b>Контакт из формы:</b> Ирина, +79990001122',
+      '<b>Получение:</b> самовывоз',
+      '<b>Комментарий:</b> Позвоните &lt;за час&gt; &amp; не опаздывайте',
+      '',
+      '<b>Товары:</b>',
+      `1. Noir Salt 30 мл · Черника — 2 × ${formatMinor(69_000, 'RUB')} = ${formatMinor(138_000, 'RUB')}`,
+      `2. Obsidian Kit — 1 × ${formatMinor(189_000, 'RUB')} = ${formatMinor(189_000, 'RUB')}`,
+      '',
+      `<b>Итого:</b> ${formatMinor(327_000, 'RUB')}`,
+      '<b>Дата:</b> 25.10.2026, 12:05 (МСК)',
+    ].join('\n');
+    expect(formatOrderNotification(input())).toBe(before);
+    expect(formatOrderNotification(input({ warehouse: null }))).toBe(before);
+    expect(formatOrderNotification(input({ warehouse: { name: null, address: 'ул. Без Названия' } }))).toBe(before);
+    expect(formatOrderNotification(input({ warehouse: { name: '   ', address: null } }))).toBe(before);
+  });
+
+  it('names the warehouse with its address, after the way of receiving and before the comment', () => {
+    const lines = formatOrderNotification(input({ warehouse: { name: 'Склад на Ленина', address: 'ул. Ленина, 1' } })).split('\n');
+    const at = lines.indexOf('<b>Склад:</b> Склад на Ленина — ул. Ленина, 1');
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at - 1]).toBe('<b>Получение:</b> самовывоз');
+    expect(lines[at + 1]).toMatch(/^<b>Комментарий:<\/b>/);
+  });
+
+  it('a warehouse without an address shows only the name; after a delivery address it still comes before the comment', () => {
+    expect(formatOrderNotification(input({ warehouse: { name: 'Основной склад', address: null } }))).toContain('\n<b>Склад:</b> Основной склад\n');
+    expect(formatOrderNotification(input({ warehouse: { name: 'Основной склад', address: '  ' } }))).toContain('\n<b>Склад:</b> Основной склад\n');
+    const delivery = formatOrderNotification(
+      input({ fulfillment_method: 'delivery', delivery_address: 'ул. Мира, 5', warehouse: { name: 'Север', address: null } }),
+    ).split('\n');
+    const at = delivery.indexOf('<b>Склад:</b> Север');
+    expect(delivery[at - 1]).toBe('<b>Адрес доставки:</b> ул. Мира, 5');
+  });
+
+  it('escapes the name and the address', () => {
+    const text = formatOrderNotification(input({ warehouse: { name: '<b>Склад</b> & Ко', address: 'д. <5> & кв. 2' } }));
+    expect(text).toContain('<b>Склад:</b> &lt;b&gt;Склад&lt;/b&gt; &amp; Ко — д. &lt;5&gt; &amp; кв. 2');
+    expect(text).not.toContain('<b>Склад</b>');
+  });
+});
+
 describe('describeCustomer (verified identity only)', () => {
   it('prefers @username, then the name, then only the ID', () => {
     expect(describeCustomer(5, { username: 'neo', first_name: 'Thomas' })).toBe('@neo (Telegram ID 5)');

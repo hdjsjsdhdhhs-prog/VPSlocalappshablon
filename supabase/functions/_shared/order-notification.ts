@@ -23,6 +23,8 @@ export interface NotificationOrder {
   comment?: string | null;
   fulfillment_method?: 'delivery' | 'pickup' | null;
   delivery_address?: string | null;
+  /** The warehouse the order was placed at (public.order_to_json adds it only for such orders); absent / null otherwise. */
+  warehouse?: { name?: string | null; address?: string | null } | null;
   is_test?: boolean;
   created_at: string;
   items: NotificationOrderItem[];
@@ -80,6 +82,14 @@ export function describeCustomer(customerTgId: number | string, customer: Verifi
   return who ? `${who} (Telegram ID ${customerTgId})` : `Telegram ID ${customerTgId}`;
 }
 
+/** "name" or "name — address" of the order's warehouse (not escaped, not shortened); null when the order has none. */
+export function describeWarehouse(warehouse: NotificationOrder['warehouse']): string | null {
+  const name = warehouse?.name?.trim();
+  if (!name) return null;
+  const address = warehouse?.address?.trim();
+  return address ? `${name} — ${address}` : name;
+}
+
 export function formatOrderNotification(input: OrderNotificationInput): string {
   const { order } = input;
   const e = escapeHtml;
@@ -96,6 +106,8 @@ export function formatOrderNotification(input: OrderNotificationInput): string {
   } else if (order.fulfillment_method === 'pickup') {
     lines.push(`<b>Получение:</b> самовывоз`);
   }
+  const warehouse = describeWarehouse(order.warehouse);
+  if (warehouse) lines.push(`<b>Склад:</b> ${e(warehouse)}`);
   if (order.comment?.trim()) lines.push(`<b>Комментарий:</b> ${e(order.comment.trim())}`);
   lines.push('');
   lines.push('<b>Товары:</b>');

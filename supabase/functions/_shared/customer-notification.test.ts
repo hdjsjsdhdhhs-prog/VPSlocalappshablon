@@ -53,6 +53,56 @@ describe('formatCustomerOrderMessage', () => {
     expect(formatCustomerOrderMessage({ ...order, fulfillment_method: null })).not.toContain('Способ получения');
   });
 
+  it('an order without a warehouse (key absent, null, nameless) is the old message, byte for byte', () => {
+    const before = formatCustomerOrderMessage(order);
+    expect(formatCustomerOrderMessage({ ...order, warehouse: null })).toBe(before);
+    expect(formatCustomerOrderMessage({ ...order, warehouse: { name: ' ', address: 'ул. Без Названия' } })).toBe(before);
+    expect(before).not.toContain('Склад');
+  });
+
+  it('names the warehouse (and its address) right after the way of receiving, before the closing sentence', () => {
+    const pickup = { ...order, fulfillment_method: 'pickup' as const, delivery_address: null };
+    const lines = formatCustomerOrderMessage({ ...pickup, warehouse: { name: 'Склад на Ленина', address: 'ул. Ленина, 1' } }).split('\n');
+    expect(lines.slice(-5)).toEqual([
+      `<b>Сумма:</b> ${formatMinor(307_000, 'RUB')}`,
+      '<b>Способ получения:</b> самовывоз',
+      '<b>Склад:</b> Склад на Ленина — ул. Ленина, 1',
+      '',
+      'Ваш заказ оформлен. Скоро с вами свяжется менеджер для подтверждения заказа.',
+    ]);
+    // Without an address only the name; an order without a method still shows the warehouse.
+    expect(formatCustomerOrderMessage({ ...pickup, warehouse: { name: 'Основной склад', address: null } })).toContain('\n<b>Склад:</b> Основной склад\n\n');
+    expect(formatCustomerOrderMessage({ ...order, fulfillment_method: null, warehouse: { name: 'Основной склад' } })).toContain('\n<b>Склад:</b> Основной склад\n\n');
+  });
+
+  it('escapes the warehouse, and still carries no personal data of the buyer', () => {
+    const text = formatCustomerOrderMessage({ ...order, warehouse: { name: 'A&B <Склад>', address: 'д. <5>' } });
+    expect(text).toContain('<b>Склад:</b> A&amp;B &lt;Склад&gt; — д. &lt;5&gt;');
+    expect(text).not.toContain('<Склад>');
+    for (const secret of ['Тайная', 'кв. 12', '4521', 'Ирина', '+7999', 'Telegram ID']) expect(text, secret).not.toContain(secret);
+  });
+
+  it('a very long name and address are cut to 200 characters each and never break the limit of 4096', () => {
+    const name = 'Н'.repeat(500);
+    const address = '<'.repeat(500); // every "<" becomes "&lt;" (4 characters): the escaped text is much longer than the raw one
+    const line = formatCustomerOrderMessage({ ...order, warehouse: { name, address } })
+      .split('\n')
+      .find((l) => l.startsWith('<b>Склад:</b>'))!;
+    expect(line).toBe(`<b>Склад:</b> ${'Н'.repeat(199)}… — ${'&lt;'.repeat(199)}…`);
+    const items = Array.from({ length: 50 }, (_, i) => ({
+      product_name: `Товар ${i + 1} ${'я'.repeat(110)}`,
+      variant_label: 'вариант '.repeat(4).trim(),
+      quantity: 1,
+      unit_price_minor: 1000,
+      line_total_minor: 1000,
+    }));
+    const text = formatCustomerOrderMessage({ ...order, items, total_minor: 50_000, warehouse: { name, address } });
+    expect(text.length).toBeLessThanOrEqual(4096);
+    expect(text).toContain(line);
+    expect(text.endsWith('Скоро с вами свяжется менеджер для подтверждения заказа.')).toBe(true);
+    expect(text).toMatch(/… и ещё \d+ поз\./);
+  });
+
   it('a very large order is shortened to fit one Telegram message and says how many lines are not shown', () => {
     const items = Array.from({ length: 50 }, (_, i) => ({
       product_name: `Товар ${i + 1} ${'я'.repeat(110)}`,
