@@ -222,7 +222,7 @@ function SheetBody({ listed, onDone }: { listed: ProductDetail; onDone: () => vo
       <DialogPrimitive.Content
         data-testid="quick-add-sheet"
         className={cn(
-          'glass-bar glass-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full max-w-lg flex-col rounded-t-2xl border-b-0 outline-none',
+          'glass-bar glass-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full max-w-lg flex-col rounded-t-(--sf-radius-panel) border-b-0 outline-none',
           // Only as tall as its content; long flavor lists scroll inside, the header and the action stay put.
           'max-h-[calc(100dvh-var(--safe-top)-1.5rem)]',
           'duration-300 ease-(--ease-glass) data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom',
@@ -236,14 +236,14 @@ function SheetBody({ listed, onDone }: { listed: ProductDetail; onDone: () => vo
             className="size-14 shrink-0 rounded-lg ring-1 ring-(--glass-edge)"
           />
           <div className="min-w-0 flex-1 space-y-0.5">
-            <DialogTitle className="line-clamp-2 text-base leading-snug font-semibold">{p.name}</DialogTitle>
+            <DialogTitle className="line-clamp-2 text-base leading-snug font-semibold break-words">{p.name}</DialogTitle>
             <p className="text-lg font-semibold tracking-tight tabular-nums" data-testid="quick-price">
               <Price priceMinor={price} oldPriceMinor={oldPrice} currency={shop.currency} />
             </p>
             <DialogDescription className="sr-only">Выбор варианта и количества для добавления в корзину</DialogDescription>
           </div>
           <DialogClose asChild>
-            <Button variant="ghost" size="icon-lg" className="-mt-1 -mr-1 shrink-0 rounded-full" aria-label="Закрыть">
+            <Button variant="ghost" size="icon-lg" className="-mt-1 -mr-1 shrink-0 rounded-(--sf-radius-pill)" aria-label="Закрыть">
               <XIcon aria-hidden />
             </Button>
           </DialogClose>
@@ -306,6 +306,7 @@ function SheetBody({ listed, onDone }: { listed: ProductDetail; onDone: () => vo
                 value={quantity}
                 max={maxQty}
                 onChange={setQty}
+                itemName={p.name}
                 className="border-(--glass-edge) bg-(--glass-pill-fill)"
               />
             )}

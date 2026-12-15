@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_APPEARANCE } from '@/domain/appearance';
 import { DARK_PREMIUM_THEME } from '@/domain/theme';
 import type { Shop } from './api';
 import { StorefrontLayout } from './StorefrontLayout';
@@ -33,7 +34,9 @@ const shop: Shop = {
   fulfillment: { delivery: true, pickup: true, pickupInstructions: '' },
   info: { address: '', hours: '', delivery: '', payment: '', phone: '', telegram: '', telegramChannelUrl: '', telegramChannelLabel: '' },
   settings: { showFeatured: true, showInfo: true, showCategories: true },
+  appearance: DEFAULT_APPEARANCE,
   telegram: { botUsername: null, miniAppShortName: null },
+  multiWarehouse: false,
 };
 
 function renderLayout(value: Shop) {

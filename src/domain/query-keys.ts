@@ -5,11 +5,16 @@
 export const queryKeys = {
   shop: (slug: string) => ['shop', slug] as const,
   categories: (shopId: string) => ['shop', shopId, 'categories'] as const,
-  products: (shopId: string, params: { categoryId: string | null; search: string }) =>
-    ['shop', shopId, 'products', params] as const,
-  product: (shopId: string, productId: string) => ['shop', shopId, 'product', productId] as const,
+  // `warehouseId` (the warehouse the buyer shops at) is an extra last element only when it is set: without it the key is the
+  // old one, and a catalog of one warehouse is never shown for another.
+  products: (shopId: string, params: { categoryId: string | null; search: string }, warehouseId?: string | null) =>
+    (warehouseId ? ['shop', shopId, 'products', params, warehouseId] : ['shop', shopId, 'products', params]) as readonly unknown[],
+  product: (shopId: string, productId: string, warehouseId?: string | null) =>
+    (warehouseId ? ['shop', shopId, 'product', productId, warehouseId] : ['shop', shopId, 'product', productId]) as readonly unknown[],
   myOrders: (shopId: string, telegramUserId: number | null) =>
     ['shop', shopId, 'my-orders', telegramUserId] as const,
+  // The active warehouses a buyer chooses from (storefront).
+  warehouses: (shopId: string) => ['shop', shopId, 'warehouses'] as const,
 
   adminSession: () => ['admin', 'session'] as const,
   adminShops: (userId: string) => ['admin', userId, 'shops'] as const,

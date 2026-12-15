@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_APPEARANCE } from '@/domain/appearance';
 import { formatMoney } from '@/domain/money';
 import { DARK_PREMIUM_THEME } from '@/domain/theme';
 import type * as CheckoutApi from '@/features/cart/checkout-api';
@@ -87,7 +88,9 @@ const baseShop: Shop = {
   fulfillment: { delivery: true, pickup: true, pickupInstructions: '' },
   info: { address: '', hours: '', delivery: '', payment: '', phone: '', telegram: '', telegramChannelUrl: '', telegramChannelLabel: '' },
   settings: { showFeatured: true, showInfo: true, showCategories: true },
+  appearance: DEFAULT_APPEARANCE,
   telegram: { botUsername: null, miniAppShortName: null },
+  multiWarehouse: false,
 };
 const mint: Shop = { ...baseShop, id: 'shop-mint', slug: 'mint-lab', name: 'Mint Lab', logoPath: 'shop-mint/logo/b.webp' };
 const russian: Shop = { ...baseShop, id: 'shop-ru', slug: 'lavka', name: 'Лавка Мяты', logoPath: null };

@@ -1,5 +1,6 @@
-import type { StockStatus } from '@/domain/stock';
-import { shopInformationSchema, shopSettingsSchema } from '@/domain/tenant-config';
+import { isStockStatus, type StockStatus } from '@/domain/stock';
+import { parseAppearance, type Appearance } from '@/domain/appearance';
+import { parseShopSettings, shopInformationSchema, type shopSettingsSchema } from '@/domain/tenant-config';
 import { parseTheme, type ShopTheme } from '@/domain/theme';
 import { supabase } from '@/lib/supabase';
 
@@ -24,7 +25,11 @@ export interface Shop {
   fulfillment: { delivery: boolean; pickup: boolean; pickupInstructions: string };
   info: ReturnType<typeof shopInformationSchema.parse>;
   settings: ReturnType<typeof shopSettingsSchema.parse>;
+  /** Builder variants from `settings.appearance` (header, title font, …); missing or unknown values are the defaults. */
+  appearance: Appearance;
   telegram: { botUsername: string | null; miniAppShortName: string | null };
+  /** shops.multi_warehouse: the stock is kept per warehouse and the buyer chooses one (src/features/storefront/warehouses). False = the storefront as it always was. */
+  multiWarehouse: boolean;
 }
 
 export interface Category {
@@ -76,19 +81,33 @@ export interface ProductDetail extends ProductSummary {
 export const PAGE_SIZE = 20;
 
 const SHOP_COLUMNS =
-  'id, slug, name, description, logo_path, cover_path, theme_config, currency, mode, status, is_demo, age_restriction, delivery_enabled, pickup_enabled, pickup_instructions, info, settings, telegram';
+  'id, slug, name, description, logo_path, cover_path, theme_config, currency, mode, status, is_demo, age_restriction, delivery_enabled, pickup_enabled, pickup_instructions, info, settings, telegram, multi_warehouse';
 
-const PRODUCT_COLUMNS =
-  'id, name, base_price_minor, discount_price_minor, category_id, description, ' +
-  'categories!inner(name, slug, is_active, archived_at), ' +
-  'product_variants(id, flavor, color, stock_status, is_active, sort_order), ' +
-  'product_images(id, storage_path, is_primary, sort_order, alt_text)';
+const VARIANT_COLUMNS = 'id, flavor, color, stock_status, is_active, sort_order';
+
+/**
+ * `warehouseId` set: every variant also carries its stock status AT that warehouse (`wstock`, filtered to the one warehouse inside
+ * the embedding, so the variants themselves never disappear). Without it the string is the one the storefront always sent.
+ */
+function productColumns(warehouseId: string | null): string {
+  const variants = warehouseId ? `${VARIANT_COLUMNS}, wstock:variant_warehouse_stock(warehouse_id, stock_status)` : VARIANT_COLUMNS;
+  return (
+    'id, name, base_price_minor, discount_price_minor, category_id, description, ' +
+    'categories!inner(name, slug, is_active, archived_at), ' +
+    `product_variants(${variants}), ` +
+    'product_images(id, storage_path, is_primary, sort_order, alt_text)'
+  );
+}
 
 /**
  * Listing columns: an extra inner-joined alias of the variants is used only as an "in stock" filter
  * (see fetchProductsPage), so `product_variants` above still returns every active variant for prices.
+ * With a warehouse the alias also embeds the stock of that warehouse (inner: a variant with no row there is not in stock).
  */
-const LIST_COLUMNS = `${PRODUCT_COLUMNS}, in_stock:product_variants!inner(id)`;
+function listColumns(warehouseId: string | null): string {
+  const filter = warehouseId ? 'id, variant_warehouse_stock!inner(stock_status)' : 'id';
+  return `${productColumns(warehouseId)}, in_stock:product_variants!inner(${filter})`;
+}
 
 export class NotFoundError extends Error {}
 
@@ -97,7 +116,6 @@ export async function fetchShopBySlug(slug: string): Promise<Shop> {
   if (error) throw error;
   if (!data || data.status !== 'active') throw new NotFoundError(slug);
   const info = shopInformationSchema.safeParse(data.info);
-  const settings = shopSettingsSchema.safeParse(data.settings);
   const tg = (data.telegram ?? {}) as Partial<Shop['telegram']>;
   return {
     id: data.id,
@@ -113,8 +131,10 @@ export async function fetchShopBySlug(slug: string): Promise<Shop> {
     ageRestriction: data.age_restriction,
     fulfillment: { delivery: data.delivery_enabled, pickup: data.pickup_enabled, pickupInstructions: data.pickup_instructions },
     info: info.success ? info.data : shopInformationSchema.parse({}),
-    settings: settings.success ? settings.data : shopSettingsSchema.parse({}),
+    settings: parseShopSettings(data.settings),
+    appearance: parseAppearance(data.settings),
     telegram: { botUsername: tg.botUsername ?? null, miniAppShortName: tg.miniAppShortName ?? null },
+    multiWarehouse: data.multi_warehouse === true,
   };
 }
 
@@ -139,11 +159,28 @@ interface ProductRow {
   discount_price_minor: number | null;
   category_id: string;
   categories: { name: string; slug: string; is_active: boolean; archived_at: string | null };
-  product_variants: Variant[];
+  product_variants: Array<Variant & { wstock?: Array<{ warehouse_id: string; stock_status: unknown }> | null }>;
   product_images: ProductImage[];
 }
 
-function toDetail(row: ProductRow): ProductDetail {
+/**
+ * The variant as the storefront knows it, with the status of the buyer's warehouse instead of the total one. No row for the
+ * warehouse means nothing there (the table is sparse), and so does a status that is not one of the three. `wstock` stays inside.
+ */
+function atWarehouse(v: ProductRow['product_variants'][number], warehouseId: string): Variant {
+  const status = v.wstock?.find((s) => s.warehouse_id === warehouseId)?.stock_status;
+  return {
+    id: v.id,
+    flavor: v.flavor,
+    color: v.color,
+    stock_status: isStockStatus(status) ? status : 'out_of_stock',
+    is_active: v.is_active,
+    sort_order: v.sort_order,
+  };
+}
+
+function toDetail(row: ProductRow, warehouseId: string | null = null): ProductDetail {
+  const variants = row.product_variants.filter((v) => v.is_active).sort((a, b) => a.sort_order - b.sort_order);
   return {
     id: row.id,
     name: row.name,
@@ -153,7 +190,7 @@ function toDetail(row: ProductRow): ProductDetail {
     categoryId: row.category_id,
     categoryName: row.categories.name,
     categorySlug: row.categories.slug,
-    variants: row.product_variants.filter((v) => v.is_active).sort((a, b) => a.sort_order - b.sort_order),
+    variants: warehouseId ? variants.map((v) => atWarehouse(v, warehouseId)) : variants,
     images: [...row.product_images].sort(
       (a, b) => Number(b.is_primary) - Number(a.is_primary) || a.sort_order - b.sort_order,
     ),
@@ -169,7 +206,7 @@ export function normalizeSearch(input: string): string {
   return input.trim().replace(/\s+/g, ' ').slice(0, 60);
 }
 
-function publicProductsQuery(shopId: string, columns: string = PRODUCT_COLUMNS) {
+function publicProductsQuery(shopId: string, columns: string) {
   return supabase
     .from('products')
     .select(columns)
@@ -184,12 +221,19 @@ export async function fetchProductsPage(
   shopId: string,
   params: { categoryId: string | null; search: string },
   page: number,
+  warehouseId: string | null = null,
 ): Promise<{ items: ProductDetail[]; nextPage: number | null }> {
   // Storefront listing shows only products with at least one active variant in stock. Filtering on
   // the server keeps pagination correct (no half-empty pages after client-side filtering).
-  let q = publicProductsQuery(shopId, LIST_COLUMNS)
-    .neq('in_stock.stock_status', 'out_of_stock')
-    .eq('in_stock.is_active', true);
+  // At a warehouse «in stock» means in stock THERE: the same filters, one level deeper, on the stock row of that warehouse.
+  let q = publicProductsQuery(shopId, listColumns(warehouseId));
+  q = warehouseId
+    ? q
+        .eq('in_stock.is_active', true)
+        .eq('in_stock.variant_warehouse_stock.warehouse_id', warehouseId)
+        .neq('in_stock.variant_warehouse_stock.stock_status', 'out_of_stock')
+        .eq('product_variants.wstock.warehouse_id', warehouseId)
+    : q.neq('in_stock.stock_status', 'out_of_stock').eq('in_stock.is_active', true);
   if (params.categoryId) q = q.eq('category_id', params.categoryId);
   const search = normalizeSearch(params.search);
   if (search) q = q.ilike('name', `%${escapeLike(search)}%`);
@@ -201,15 +245,14 @@ export async function fetchProductsPage(
     .range(from, from + PAGE_SIZE - 1)
     .overrideTypes<ProductRow[], { merge: false }>();
   if (error) throw error;
-  return { items: data.map(toDetail), nextPage: data.length === PAGE_SIZE ? page + 1 : null };
+  return { items: data.map((row) => toDetail(row, warehouseId)), nextPage: data.length === PAGE_SIZE ? page + 1 : null };
 }
 
-export async function fetchProduct(shopId: string, productId: string): Promise<ProductDetail> {
-  const { data, error } = await publicProductsQuery(shopId)
-    .eq('id', productId)
-    .maybeSingle()
-    .overrideTypes<ProductRow | null, { merge: false }>();
+export async function fetchProduct(shopId: string, productId: string, warehouseId: string | null = null): Promise<ProductDetail> {
+  let q = publicProductsQuery(shopId, productColumns(warehouseId)).eq('id', productId);
+  if (warehouseId) q = q.eq('product_variants.wstock.warehouse_id', warehouseId);
+  const { data, error } = await q.maybeSingle().overrideTypes<ProductRow | null, { merge: false }>();
   if (error) throw error;
   if (!data) throw new NotFoundError(productId);
-  return toDetail(data);
+  return toDetail(data, warehouseId);
 }

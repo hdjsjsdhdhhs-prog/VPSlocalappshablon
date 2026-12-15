@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_APPEARANCE, type CatalogStyle, type CategoryStyle } from '@/domain/appearance';
 import { DARK_PREMIUM_THEME } from '@/domain/theme';
 import type { Category, ProductDetail, Shop } from '../api';
 import { ShopContext } from '../shop-context';
@@ -40,6 +41,10 @@ const inStock = [
 ];
 
 const productsCalls: Array<{ categoryId: string | null; search: string }> = [];
+let categoriesLoading = false;
+let productsLoading = false;
+let productsHasNext = false;
+const fetchNextPage = vi.fn();
 
 vi.mock('../hooks', () => ({
   // Used by the quick flavor sheet: returns the same in-stock listing row.
@@ -47,7 +52,10 @@ vi.mock('../hooks', () => ({
     const data = inStock.find((p) => p.id === id);
     return { data, isError: false, error: null, refetch: async () => ({ data, isError: false, error: null }) };
   },
-  useCategories: () => ({ isPending: false, isError: false, data: categories, refetch: vi.fn() }),
+  useCategories: () =>
+    categoriesLoading
+      ? { isPending: true, isError: false, data: undefined, refetch: vi.fn() }
+      : { isPending: false, isError: false, data: categories, refetch: vi.fn() },
   // Fake server: applies the same category + name filter as fetchProductsPage.
   useProducts: (_shopId: string, params: { categoryId: string | null; search: string }) => {
     productsCalls.push(params);
@@ -56,14 +64,14 @@ vi.mock('../hooks', () => ({
       (p) => (!params.categoryId || p.categoryId === params.categoryId) && (!q || p.name.toLowerCase().includes(q)),
     );
     return {
-      isPending: false,
+      isPending: productsLoading,
       isError: false,
       isFetching: false,
-      hasNextPage: false,
+      hasNextPage: productsHasNext,
       isFetchingNextPage: false,
-      data: { pages: [{ items, nextPage: null }] },
+      data: productsLoading ? undefined : { pages: [{ items, nextPage: null }] },
       refetch: vi.fn(),
-      fetchNextPage: vi.fn(),
+      fetchNextPage,
     };
   },
 }));
@@ -83,7 +91,9 @@ const shop: Shop = {
   fulfillment: { delivery: true, pickup: true, pickupInstructions: '' },
   info: { address: '', hours: '', delivery: '', payment: '', phone: '', telegram: '', telegramChannelUrl: '', telegramChannelLabel: '' },
   settings: { showFeatured: true, showInfo: true, showCategories: true },
+  appearance: DEFAULT_APPEARANCE,
   telegram: { botUsername: null, miniAppShortName: null },
+  multiWarehouse: false,
 };
 
 function LocationProbe() {
@@ -271,5 +281,200 @@ describe('HomePage catalog', () => {
     // The rest of the card (photo, name, price) still opens the full product page.
     await userEvent.click(within(card).getByRole('heading', { name: 'Noir Salt 30 мл' }));
     expect(screen.getByTestId('location')).toHaveTextContent('/s/demo/product/p1');
+  });
+});
+
+describe('HomePage category views (settings.appearance.categories)', () => {
+  const withStyle = (style: CategoryStyle | undefined): Shop => ({
+    ...shop,
+    appearance: style === undefined ? DEFAULT_APPEARANCE : { ...DEFAULT_APPEARANCE, categories: style },
+  });
+  const views = ['category-tile', 'category-chip', 'category-icon'] as const;
+  const only = (testId: (typeof views)[number]) => {
+    for (const other of views) {
+      if (other === testId) expect(screen.getAllByTestId(other).length).toBeGreaterThan(0);
+      else expect(screen.queryAllByTestId(other)).toHaveLength(0);
+    }
+  };
+
+  beforeEach(() => {
+    productsCalls.length = 0;
+    categoriesLoading = false;
+  });
+
+  it('without appearance, and with «tiles», the tiles are drawn as before', () => {
+    renderHome('/s/demo/', withStyle(undefined));
+    only('category-tile');
+    expect(screen.getAllByTestId('category-tile')).toHaveLength(4);
+    cleanup();
+    renderHome('/s/demo/', withStyle('tiles'));
+    only('category-tile');
+    expect(screen.getAllByTestId('category-tile')).toHaveLength(4);
+  });
+
+  it('«chips» draws «Все» and the four categories as chips, no tiles; picking one changes ?category= and the list', async () => {
+    renderHome('/s/demo/', withStyle('chips'));
+    only('category-chip');
+    expect(screen.getAllByTestId('category-chip').map((c) => c.textContent)).toEqual(['Все', ...categories.map((c) => c.name)]);
+    expect(screen.getByRole('list', { name: 'Категории' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Все' })).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pod-системы' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/s/demo/?category=pods');
+    expect(screen.getByRole('button', { name: 'Pod-системы' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Все' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('products-title')).toHaveTextContent('Pod-системы');
+    expect(cardNames()).toEqual(['Obsidian Kit']);
+
+    // «Все» in the strip clears the filter, like «Все товары» beside the title.
+    await userEvent.click(screen.getByRole('button', { name: 'Все' }));
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/s\/demo\/$/);
+    expect(screen.getByTestId('products-title')).toHaveTextContent('Все товары');
+    expect(cardNames()).toHaveLength(4);
+  });
+
+  it('«icons» draws the four categories as icons (no «Все» in the strip); picking one changes ?category= and the list', async () => {
+    renderHome('/s/demo/', withStyle('icons'));
+    only('category-icon');
+    expect(screen.getAllByTestId('category-icon')).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: 'Все' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Жидкости' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/s/demo/?category=liquids');
+    expect(screen.getByRole('button', { name: 'Жидкости' })).toHaveAttribute('aria-pressed', 'true');
+    expect(cardNames()).toEqual(['Noir Salt 30 мл', 'Velvet Ice 30 мл']);
+    // The reset stays where it was: «Все товары» next to the list title.
+    await userEvent.click(screen.getByRole('button', { name: 'Все товары' }));
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/s\/demo\/$/);
+  });
+
+  it('a ?category= deep link marks the matching chip and icon', () => {
+    renderHome('/s/demo/?category=carts', withStyle('chips'));
+    expect(screen.getByRole('button', { name: 'Картриджи' })).toHaveAttribute('aria-pressed', 'true');
+    cleanup();
+    renderHome('/s/demo/?category=carts', withStyle('icons'));
+    expect(screen.getByRole('button', { name: 'Картриджи' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('while the categories load, each view shows a skeleton of its own shape and no items', () => {
+    categoriesLoading = true;
+    renderHome('/s/demo/', withStyle('chips'));
+    expect(screen.queryAllByTestId('category-chip')).toHaveLength(0);
+    expect(document.querySelectorAll('.h-11[data-slot="skeleton"]')).toHaveLength(4);
+    cleanup();
+    renderHome('/s/demo/', withStyle('icons'));
+    expect(screen.queryAllByTestId('category-icon')).toHaveLength(0);
+    expect(document.querySelectorAll('.size-16[data-slot="skeleton"]')).toHaveLength(5);
+    cleanup();
+    // Tiles keep the product-grid skeleton (four cards), as before.
+    renderHome('/s/demo/', withStyle('tiles'));
+    expect(screen.queryAllByTestId('category-tile')).toHaveLength(0);
+    expect(document.querySelectorAll('[aria-busy="true"][aria-label="Загрузка"] .aspect-square')).toHaveLength(4);
+  });
+
+  it('with showCategories off no view is drawn', () => {
+    renderHome('/s/demo/', { ...withStyle('chips'), settings: { ...shop.settings, showCategories: false } });
+    for (const testId of views) expect(screen.queryAllByTestId(testId)).toHaveLength(0);
+  });
+});
+
+describe('HomePage catalog views (settings.appearance.catalog)', () => {
+  const withCatalog = (catalog: CatalogStyle | undefined): Shop => ({
+    ...shop,
+    appearance: catalog === undefined ? DEFAULT_APPEARANCE : { ...DEFAULT_APPEARANCE, catalog },
+  });
+  const container = () => screen.getByTestId('product-grid');
+
+  beforeEach(() => {
+    productsCalls.length = 0;
+    categoriesLoading = false;
+    productsLoading = false;
+    productsHasNext = false;
+    fetchNextPage.mockReset();
+  });
+
+  it('without appearance, and with «grid», the container and the cards are the original ones', () => {
+    for (const catalog of [undefined, 'grid'] as const) {
+      renderHome('/s/demo/', withCatalog(catalog));
+      expect(container().className).toBe('grid grid-cols-2 gap-3 px-4 sm:grid-cols-3 lg:grid-cols-4');
+      expect(container()).not.toHaveAttribute('data-catalog');
+      expect(screen.getAllByTestId('product-card')).toHaveLength(4);
+      expect(screen.queryAllByTestId('product-card-thumb')).toHaveLength(0);
+      expect(screen.queryAllByTestId('product-card-photo')).toHaveLength(0);
+      cleanup();
+    }
+  });
+
+  it('«list» draws the four products as rows with thumbnails in one column', () => {
+    renderHome('/s/demo/', withCatalog('list'));
+    expect(container()).toHaveAttribute('data-catalog', 'list');
+    expect(container()).toHaveClass('flex-col');
+    expect(screen.getAllByTestId('product-card')).toHaveLength(4);
+    expect(screen.getAllByTestId('product-card-thumb')).toHaveLength(4);
+    expect(cardNames()).toEqual(['Noir Salt 30 мл', 'Velvet Ice 30 мл', 'Obsidian Kit', 'Чехол кожаный']);
+  });
+
+  it('«large» draws the four products as large cards, two columns from 640 px', () => {
+    renderHome('/s/demo/', withCatalog('large'));
+    expect(container()).toHaveAttribute('data-catalog', 'large');
+    expect(container()).toHaveClass('grid-cols-1', 'sm:grid-cols-2');
+    expect(screen.getAllByTestId('product-card')).toHaveLength(4);
+    expect(screen.getAllByTestId('product-card-photo')).toHaveLength(4);
+    expect(cardNames()).toEqual(['Noir Salt 30 мл', 'Velvet Ice 30 мл', 'Obsidian Kit', 'Чехол кожаный']);
+  });
+
+  it.each(['list', 'large'] as const)('%s: picking a category and searching filter the cards, the address and the title follow', async (catalog) => {
+    renderHome('/s/demo/', withCatalog(catalog));
+    await userEvent.click(tile('Жидкости'));
+    expect(screen.getByTestId('location')).toHaveTextContent('/s/demo/?category=liquids');
+    expect(screen.getByTestId('products-title')).toHaveTextContent('Жидкости');
+    expect(cardNames()).toEqual(['Noir Salt 30 мл', 'Velvet Ice 30 мл']);
+    expect(container()).toHaveAttribute('data-catalog', catalog);
+
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Поиск товаров' }), 'velvet');
+    await vi.waitFor(() => expect(cardNames()).toEqual(['Velvet Ice 30 мл']));
+    expect(productsCalls.at(-1)).toMatchObject({ categoryId: 'c-liq' });
+  });
+
+  it.each(['list', 'large'] as const)('%s: an empty search keeps the same message and the reset button', async (catalog) => {
+    renderHome('/s/demo/?q=zzz', withCatalog(catalog));
+    expect(screen.getByText('Ничего не найдено по запросу «zzz»')).toBeInTheDocument();
+    expect(screen.queryAllByTestId('product-card')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Сбросить поиск' })).toBeInTheDocument();
+  });
+
+  it.each(['grid', 'list', 'large'] as const)('%s: «Показать ещё» is below the list and asks for the next page', async (catalog) => {
+    productsHasNext = true;
+    renderHome('/s/demo/', withCatalog(catalog));
+    const more = screen.getByRole('button', { name: 'Показать ещё' });
+    expect(container().compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await userEvent.click(more);
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['list', 'large'] as const)('%s: «В корзину» opens the quick sheet for that product and the page stays', async (catalog) => {
+    renderHome('/s/demo/', withCatalog(catalog));
+    const card = screen.getAllByTestId('product-card')[1]!;
+    await userEvent.click(within(card).getByRole('button', { name: /^В корзину/ }));
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/s\/demo\/$/);
+    const sheet = screen.getByRole('dialog');
+    expect(within(sheet).getByRole('heading', { name: 'Velvet Ice 30 мл' })).toBeInTheDocument();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Закрыть' }));
+    // The rest of the card opens the product page.
+    await userEvent.click(within(card).getByRole('heading', { name: 'Velvet Ice 30 мл' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/s/demo/product/p2');
+  });
+
+  it('while the products load each view shows a skeleton of its own shape and no cards', () => {
+    productsLoading = true;
+    renderHome('/s/demo/', withCatalog('list'));
+    expect(screen.queryAllByTestId('product-card')).toHaveLength(0);
+    expect(document.querySelectorAll('.size-22[data-slot="skeleton"]')).toHaveLength(4);
+    cleanup();
+    renderHome('/s/demo/', withCatalog('large'));
+    expect(document.querySelectorAll('.aspect-4\\/3[data-slot="skeleton"]')).toHaveLength(2);
+    cleanup();
+    renderHome('/s/demo/', withCatalog('grid'));
+    expect(document.querySelectorAll('[aria-busy="true"][aria-label="Загрузка"] .aspect-square')).toHaveLength(4);
   });
 });

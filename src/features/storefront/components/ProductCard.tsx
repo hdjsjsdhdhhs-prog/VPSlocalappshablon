@@ -30,7 +30,7 @@ export const ProductCard = memo(function ProductCard({
      * opens the quick flavor picker. The button is not inside the link, so its click cannot reach it.
      */
     <div
-      className="glass-card glass-transition glass-lift group flex flex-col overflow-hidden rounded-xl text-card-foreground has-[a:focus-visible]:border-primary has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring"
+      className="glass-card glass-transition glass-lift group flex flex-col overflow-hidden rounded-(--sf-radius-card) text-card-foreground has-[a:focus-visible]:border-primary has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring"
       data-testid="product-card"
     >
       <Link
@@ -46,7 +46,7 @@ export const ProductCard = memo(function ProductCard({
             className="[&_img]:transition-transform [&_img]:duration-500 [&_img]:ease-(--ease-glass) motion-safe:group-hover:[&_img]:scale-[1.03]"
           />
           {!inStock && (
-            <span className="absolute top-2 left-2 rounded-full border border-(--glass-edge) bg-background/85 px-2.5 py-0.5 text-xs font-medium">
+            <span className="absolute top-2 left-2 rounded-(--sf-radius-pill) border border-(--glass-edge) bg-background/85 px-2.5 py-0.5 text-xs font-medium">
               Нет в наличии
             </span>
           )}

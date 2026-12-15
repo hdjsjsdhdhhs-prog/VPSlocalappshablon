@@ -85,7 +85,7 @@ export function CheckoutForm({
         </div>
       )}
       {!noMethods && method === 'pickup' && (
-        <div role="note" className="glass-card flex gap-3 rounded-xl p-3 text-sm" data-testid="pickup-instructions">
+        <div role="note" className="glass-card flex gap-3 rounded-(--sf-radius-card) p-3 text-sm" data-testid="pickup-instructions">
           <InfoIcon aria-hidden weight="fill" className="mt-0.5 size-5 shrink-0 text-primary" />
           <p className="whitespace-pre-line break-words">{fulfillment.pickupInstructions.trim() || DEFAULT_PICKUP_INSTRUCTIONS}</p>
         </div>

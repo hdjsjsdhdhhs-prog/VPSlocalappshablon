@@ -67,7 +67,7 @@ describe('CartPage: one price per product', () => {
     renderShop('/s/demo/product/p1');
     await userEvent.click(screen.getByTestId('add-to-cart')); // Манго-маракуйя (default)
     await userEvent.click(screen.getByRole('radio', { name: 'Черника' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Увеличить' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Увеличить количество: Noir Salt 30 мл' }));
     await userEvent.click(screen.getByTestId('add-to-cart')); // Черника × 2
     await userEvent.click(screen.getByRole('link', { name: 'Перейти в корзину' }));
 
@@ -81,6 +81,20 @@ describe('CartPage: one price per product', () => {
     expect(screen.getByTestId('cart-total')).toHaveTextContent(/^2\s?070\s?₽$/);
     expect(cartStore.getLines(shop.id).map((l) => l.unitPriceMinor)).toEqual([69000, 69000]);
     expect(screen.getByRole('main')).not.toHaveTextContent(/(^|\s)от\s\d/);
+  });
+
+  it('the quantity buttons of a cart line name the product', async () => {
+    renderShop('/s/demo/product/p1');
+    await userEvent.click(screen.getByTestId('add-to-cart'));
+    await userEvent.click(screen.getByRole('link', { name: 'Перейти в корзину' }));
+
+    const line = screen.getByTestId('cart-line');
+    const more = within(line).getByRole('button', { name: 'Увеличить количество: Noir Salt 30 мл' });
+    expect(within(line).getByRole('button', { name: 'Уменьшить количество: Noir Salt 30 мл' })).toBeDisabled();
+    expect(within(line).getByRole('group', { name: 'Количество: Noir Salt 30 мл' })).toBeInTheDocument();
+    await userEvent.click(more);
+    expect(within(line).getByRole('button', { name: 'Уменьшить количество: Noir Salt 30 мл' })).toBeEnabled();
+    expect(cartStore.getLines(shop.id).map((l) => l.quantity)).toEqual([2]);
   });
 });
 

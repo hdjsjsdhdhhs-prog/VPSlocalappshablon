@@ -7,6 +7,8 @@ export interface CheckoutErrorView {
   reconcile?: { prices?: Record<string, number>; originalPrices?: Record<string, number | null>; stock?: Record<string, StockStatus> };
   removeVariantIds?: string[];
   resetIdempotencyKey?: boolean;
+  /** The warehouses of the shop changed under the buyer: reload them (and the shop), the gate decides again what to show. */
+  refreshWarehouses?: boolean;
 }
 
 /** Maps Edge Function error codes to user-facing messages and cart corrections. */
@@ -24,6 +26,10 @@ export function describeCheckoutError(err: unknown): CheckoutErrorView {
       return { message: 'Это демонстрационный магазин: настоящие заказы в нём не оформляются.' };
     case 'fulfillment_unavailable':
       return { message: 'Выбранный способ получения больше недоступен. Обновите страницу и выберите другой.', resetIdempotencyKey: true };
+    case 'warehouse_required':
+      return { message: 'Выберите склад.', refreshWarehouses: true, resetIdempotencyKey: true };
+    case 'warehouse_unavailable':
+      return { message: 'Склад больше недоступен. Выберите другой.', refreshWarehouses: true, resetIdempotencyKey: true };
     case 'invalid_address':
       return { message: 'Укажите адрес доставки.' };
     case 'invalid_fulfillment':

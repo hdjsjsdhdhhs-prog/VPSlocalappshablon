@@ -9,6 +9,7 @@ import { BottomNav } from './components/BottomNav';
 import { DemoBannerText } from './components/DemoBannerText';
 import { useShopQuery } from './hooks';
 import { ShopContext } from './shop-context';
+import { WarehouseGate } from './warehouses/WarehouseGate';
 
 function ShopFrame({ shop }: { shop: Shop }) {
   const cart = useCart(shop.id);
@@ -23,7 +24,7 @@ function ShopFrame({ shop }: { shop: Shop }) {
         >
           {shop.mode === 'preview' ? (
             <>
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary shadow-[0_0_0_3px_var(--glass-accent-glow)]" />
+              <span aria-hidden data-round="round-ok" className="size-1.5 shrink-0 rounded-full bg-primary shadow-[0_0_0_3px_var(--glass-accent-glow)]" />
               <span className="min-w-0 truncate">Предпросмотр: магазин не опубликован, заказы отключены</span>
             </>
           ) : (
@@ -32,17 +33,20 @@ function ShopFrame({ shop }: { shop: Shop }) {
               <span
                 aria-hidden
                 data-testid="demo-banner-dot"
-                className="size-1.5 shrink-0 rounded-full bg-[#ff5a5f] shadow-[0_0_6px_1px_rgba(255,90,95,0.85),0_0_0_3px_rgba(255,90,95,0.18)]"
+                data-round="round-ok"
+                className="size-1.5 shrink-0 rounded-full bg-[#ff5a5f] shadow-[0_0_6px_1px_rgba(255,90,95,0.85),0_0_0_3px_rgba(255,90,95,0.18)]" /* round-ok */
               />
               <DemoBannerText />
             </>
           )}
         </div>
       )}
-      <Outlet />
-      {/* New pages open at the top; going back (product → catalog) restores the previous scroll position. */}
-      <ScrollRestoration />
-      <BottomNav slug={shop.slug} cartCount={cart.count} />
+      <WarehouseGate shop={shop}>
+        <Outlet />
+        {/* New pages open at the top; going back (product → catalog) restores the previous scroll position. */}
+        <ScrollRestoration />
+        <BottomNav slug={shop.slug} cartCount={cart.count} />
+      </WarehouseGate>
     </div>
   );
 }

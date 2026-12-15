@@ -138,6 +138,19 @@ describe('QuantityStepper & CategoryTiles', () => {
     expect(values).toEqual([2]);
   });
 
+  it('with an item name the buttons say what they change; without it they keep the short names', async () => {
+    const values: number[] = [];
+    const { unmount } = render(<QuantityStepper value={1} max={3} onChange={(v) => values.push(v)} itemName="Чай зелёный, 100 г" />);
+    expect(screen.getByRole('button', { name: 'Уменьшить количество: Чай зелёный, 100 г' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Увеличить количество: Чай зелёный, 100 г' }));
+    expect(values).toEqual([2]);
+    expect(screen.queryByRole('button', { name: 'Увеличить' })).not.toBeInTheDocument();
+    unmount();
+    render(<QuantityStepper value={1} max={3} onChange={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Увеличить' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Уменьшить' })).toBeDisabled();
+  });
+
   it('category tiles mark only the selected tile as pressed and report clicks (also on the active one)', async () => {
     const picked: string[] = [];
     const cats = [

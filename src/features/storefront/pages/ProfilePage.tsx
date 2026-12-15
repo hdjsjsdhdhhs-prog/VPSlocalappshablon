@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { formatMoney } from '@/domain/money';
 import { isOrderStatus, ORDER_STATUS_LABELS } from '@/domain/order-status';
 import { queryKeys } from '@/domain/query-keys';
-import { ApiError, fetchMyOrders } from '@/features/cart/checkout-api';
+import { ApiError, fetchMyOrders, orderWarehouseLine } from '@/features/cart/checkout-api';
 import { FULFILLMENT_LABELS } from '@/features/cart/checkout-schema';
 import { unverifiedTelegramUser } from '@/features/telegram/init-data-user';
 import { getTelegramEnv } from '@/features/telegram/telegram';
@@ -22,7 +22,7 @@ import { useShop } from '../shop-context';
 
 function ProfileHeader({ avatar, name, children }: { avatar: ReactNode; name: string; children?: ReactNode }) {
   return (
-    <header className="glass-panel flex items-center gap-3 rounded-2xl p-4">
+    <header className="glass-panel flex items-center gap-3 rounded-(--sf-radius-panel) p-4">
       {avatar}
       <div className="min-w-0">
         <h1 className="truncate font-semibold">{name}</h1>
@@ -50,6 +50,7 @@ function OrderCard({
   totalMinor,
   currency,
   testId,
+  warehouseLine,
 }: {
   title: string;
   status: string;
@@ -58,16 +59,23 @@ function OrderCard({
   totalMinor: number;
   currency: string;
   testId: string;
+  /** «Склад: <название> · <адрес>» of an order placed at a warehouse (from the order's own snapshot); absent otherwise. */
+  warehouseLine?: string | null;
 }) {
   return (
-    <li className="glass-card space-y-2 rounded-xl p-4" data-testid={testId}>
+    <li className="glass-card space-y-2 rounded-(--sf-radius-card) p-4" data-testid={testId}>
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold">{title}</span>
-        <Badge variant={status === 'cancelled' ? 'destructive' : 'secondary'}>
+        <Badge variant={status === 'cancelled' ? 'destructive' : 'secondary'} className="rounded-(--sf-radius-pill)">
           {isOrderStatus(status) ? ORDER_STATUS_LABELS[status] : status}
         </Badge>
       </div>
       <p className="text-xs text-muted-foreground">{meta}</p>
+      {warehouseLine && (
+        <p className="line-clamp-2 text-[13px] leading-snug break-words text-muted-foreground" title={warehouseLine} data-testid="order-warehouse">
+          {warehouseLine}
+        </p>
+      )}
       <ul className="space-y-1 text-sm">
         {lines.map((i) => (
           <li key={i.key} className="flex justify-between gap-2">
@@ -105,14 +113,14 @@ function DemoProfile() {
     <main className="space-y-5 px-4 pt-4 pb-6" data-testid="demo-profile">
       <ProfileHeader
         name={shop.name}
-        avatar={<ShopLogo name={shop.name} path={shop.logoPath} className="size-12 shrink-0 rounded-full ring-1 ring-(--glass-edge-strong)" />}
+        avatar={<ShopLogo name={shop.name} path={shop.logoPath} className="size-12 shrink-0 rounded-full ring-1 ring-(--glass-edge-strong)" /* round-ok */ />}
       >
-        <Badge variant="outline" className="mt-1" data-testid="demo-profile-badge">
+        <Badge variant="outline" className="mt-1 rounded-(--sf-radius-pill)" data-testid="demo-profile-badge">
           Демо-профиль
         </Badge>
       </ProfileHeader>
 
-      <div role="note" className="glass-card flex gap-3 rounded-xl p-3 text-sm text-muted-foreground">
+      <div role="note" className="glass-card flex gap-3 rounded-(--sf-radius-card) p-3 text-sm text-muted-foreground">
         <InfoIcon aria-hidden weight="fill" className="mt-0.5 size-5 shrink-0 text-(--telegram-blue)" />
         <p>
           Это демонстрация: так будет выглядеть профиль покупателя после входа через Telegram. Вход не выполнен, аккаунт
@@ -185,7 +193,7 @@ function TelegramProfile() {
       <ProfileHeader
         name={user.first_name ?? 'Покупатель'}
         avatar={
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary text-lg font-bold text-primary-foreground" aria-hidden>
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary text-lg font-bold text-primary-foreground" aria-hidden data-round="round-ok">
             {(user.first_name ?? '?').slice(0, 1).toUpperCase()}
           </span>
         }
@@ -215,6 +223,7 @@ function TelegramProfile() {
                 testId="my-order"
                 title={`Заказ №${o.order_number}`}
                 status={o.status}
+                warehouseLine={orderWarehouseLine(o, ' · ')}
                 meta={
                   <>
                     {new Date(o.created_at).toLocaleString('ru-RU')}

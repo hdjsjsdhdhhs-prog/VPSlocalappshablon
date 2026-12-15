@@ -28,7 +28,7 @@ export function CategoryTiles({
               data-testid="category-tile"
               // Same size, padding and font weight in both states: selection only changes light, never layout.
               className={cn(
-                'glass-panel glass-transition glass-press flex min-h-16 w-full items-center gap-3 rounded-xl p-2 pr-3 text-left',
+                'glass-panel glass-transition glass-press flex min-h-16 w-full items-center gap-3 rounded-(--sf-radius-card) p-2 pr-3 text-left',
                 active ? 'glass-active text-foreground' : 'text-foreground/85 hover:border-(--glass-edge-strong) hover:text-foreground',
               )}
             >
