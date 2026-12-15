@@ -68,6 +68,18 @@ export const MIGRATION_STAGES = [
     id: '5A',
     files: ['20261202090000_platform_shop_marks.sql'],
   },
+  // Several warehouses per shop (agent-bridge goal UX-3), part 1: schema, administration RPCs, privileges, cleanup on shop
+  // deletion. Part 2 (orders and checkout by warehouse) follows as a separate stage.
+  {
+    id: '5B',
+    files: ['20261208090000_warehouses_core.sql'],
+  },
+  // Several warehouses per shop, part 2: orders by warehouse (create_order_v2 with p_warehouse_id, cancellation, order_to_json,
+  // DEMO clone) and the fix of a race in admin_delete_warehouse.
+  {
+    id: '5C',
+    files: ['20261208090100_warehouses_orders.sql'],
+  },
 ] as const;
 
 export type StageId = (typeof MIGRATION_STAGES)[number]['id'];
